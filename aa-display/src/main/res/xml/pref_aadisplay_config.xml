@@ -1,0 +1,213 @@
+<?xml version="1.0" encoding="utf-8"?>
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto">
+
+    <PreferenceCategory
+        app:key="CategoryBase"
+        app:title="@string/pref_category_base_title"
+        app:iconSpaceReserved="false">
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="AutoOpen"
+            app:title="@string/pref_auto_open_title"
+            app:summary="@string/pref_auto_open_summary"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="LauncherPackage"
+            app:title="@string/pref_launcher_package_title"
+            app:summary="@string/pref_launcher_package_summary"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="HomePackage"
+            app:title="@string/pref_home_package_title"
+            app:summary="@string/pref_home_package_summary"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            android:inputType="number"
+            app:key="AndroidAutoDpi"
+            app:title="@string/pref_android_auto_dpi_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <EditTextPreference
+            android:inputType="number"
+            app:key="VirtualDisplayDpi"
+            app:title="@string/pref_virtual_display_dpi_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <EditTextPreference
+            android:inputType="number"
+            app:key="VirtualDisplayWidth"
+            app:title="@string/pref_virtual_display_width_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <EditTextPreference
+            android:inputType="number"
+            app:key="VirtualDisplayHeight"
+            app:title="@string/pref_virtual_display_height_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <EditTextPreference
+            android:inputType="number"
+            app:defaultValue="180"
+            app:key="DelayDestroyTime"
+            app:title="@string/pref_delay_destroy_time_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="ScreenOffReplaceLockScreen"
+            app:title="@string/pref_screen_off_replace_lock_screen_title"
+            app:summary="@string/pref_screen_off_replace_lock_screen_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="ScreenOffBlackOverlayFallback"
+            app:title="@string/pref_screen_off_black_overlay_fallback_title"
+            app:summary="@string/pref_screen_off_black_overlay_fallback_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="DebugInputInjectionLog"
+            app:title="@string/pref_debug_input_injection_log_title"
+            app:summary="@string/pref_debug_input_injection_log_summary"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="ExportDiagnosticLog"
+            app:title="@string/pref_export_diagnostic_log_title"
+            app:summary="@string/pref_export_diagnostic_log_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="CloseLauncherDashboard"
+            app:title="@string/pref_close_launcher_dashboard_title"
+            app:summary="@string/pref_close_launcher_dashboard_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="ForceRightAngle"
+            app:title="@string/pref_force_right_angle_title"
+            app:summary="@string/pref_force_right_angle_summary"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="DisplayImePolicy"
+            app:defaultValue="1"
+            app:title="@string/pref_display_ime_policy_title"
+            app:entries="@array/ime_policy_keys"
+            app:entryValues="@array/ime_policy_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            android:inputType="text"
+            app:singleLineTitle="true"
+            app:key="VoiceAssistShell"
+            app:title="@string/pref_voice_assist_shell_title"
+            app:summary="@string/pref_voice_assist_shell_summary"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:key="CategoryShell"
+        app:title="@string/pref_category_shell_title"
+        app:iconSpaceReserved="false">
+
+        <EditTextPreference
+            android:inputType="textMultiLine"
+            app:key="CreateVirtualDisplayBefore"
+            app:title="@string/pref_create_vd_before_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            android:inputType="textMultiLine"
+            app:key="DestroyVirtualDisplayAfter"
+            app:title="@string/pref_destroy_vd_after_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:key="CategoryAndroidAuto"
+        app:title="@string/pref_category_android_auto_title"
+        app:summary="@string/pref_category_android_auto_summary"
+        app:iconSpaceReserved="false">
+
+        <EditTextPreference
+            android:inputType="textMultiLine"
+            app:key="ComGoogleAndroidProjectionGearheadProps"
+            app:title="@string/pref_gearhead_props_title"
+            app:summary="@string/pref_gearhead_props_summary"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            android:inputType="textMultiLine"
+            app:key="ComGoogleAndroidGmsCarProps"
+            app:title="@string/pref_gms_car_props_title"
+            app:summary="@string/pref_gms_car_props_summary"
+            app:iconSpaceReserved="false"/>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:key="CategoryAbout"
+        app:title="@string/pref_category_about_title"
+        app:iconSpaceReserved="false">
+
+        <Preference
+            app:key="GithubLink"
+            app:title="@string/pref_github_link_title"
+            app:summary="github.com/Masterain98/AADisplay-101"
+            app:iconSpaceReserved="false">
+            <intent
+                android:action="android.intent.action.VIEW"
+                android:data="https://github.com/Masterain98/AADisplay-101"/>
+        </Preference>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:key="CategoryCredit"
+        app:title="@string/pref_category_credit_title"
+        app:iconSpaceReserved="false">
+
+        <Preference
+            app:key="UpstreamKoala"
+            app:title="koalaauto/AADisplay-Beta"
+            app:summary="@string/pref_upstream_koala_summary"
+            app:iconSpaceReserved="false">
+            <intent
+                android:action="android.intent.action.VIEW"
+                android:data="https://github.com/koalaauto/AADisplay-Beta"/>
+        </Preference>
+
+        <Preference
+            app:key="UpstreamNitsuya"
+            app:title="Nitsuya/AADisplay"
+            app:summary="@string/pref_upstream_nitsuya_summary"
+            app:iconSpaceReserved="false">
+            <intent
+                android:action="android.intent.action.VIEW"
+                android:data="https://github.com/Nitsuya/AADisplay"/>
+        </Preference>
+
+    </PreferenceCategory>
+
+</PreferenceScreen>

@@ -1,0 +1,81 @@
+<resources>
+    <string name="app_name">AADisplay-101</string>
+    <string name="unknown_error">Unknown error</string>
+    <string name="details">Details</string>
+    <string name="settings">Settings</string>
+    <string name="info_system_version">System Version</string>
+    <string name="info_root_privilege">Root Privilege</string>
+    <string name="activated">Activated</string>
+    <string name="need_reboot">Need Reboot</string>
+    <string name="need_LSPosed">Need LSPosed</string>
+    <string name="not_activated">Not Activated</string>
+    <string name="reboot">Reboot</string>
+
+    <string name="yes_label">YES</string>
+    <string name="no_label">NO</string>
+    <string name="version_mismatch_format">system: %1$s\nmodule: %2$s</string>
+
+    <string name="toast_enable_debug_log_first">Please enable Debug Input Injection Log first</string>
+    <string name="toast_log_exported">Log exported to:\n%1$s</string>
+    <string name="toast_export_failed">Export failed</string>
+    <string name="toast_key_not_supported">Key code [%1$d] is not supported</string>
+    <string name="toast_steering_not_set">Steering wheel button [%1$d] is not configured</string>
+    <string name="toast_steering_long_press_not_set">Steering wheel long-press [%1$d] is not configured</string>
+    <string name="toast_steering_double_click_not_set">Steering wheel double-click [%1$d] is not configured</string>
+
+    <string name="pref_category_base_title">Basic Settings</string>
+    <string name="pref_auto_open_title">Auto Open</string>
+    <string name="pref_auto_open_summary">Automatically open app when Android Auto is connected</string>
+    <string name="pref_launcher_package_title">Default Launch App</string>
+    <string name="pref_launcher_package_summary">App to launch when virtual display is created (optional)</string>
+    <string name="pref_home_package_title">Home App</string>
+    <string name="pref_home_package_summary">App to launch when Home key is pressed</string>
+    <string name="pref_android_auto_dpi_title">Android Auto DPI (0 = keep default)</string>
+    <string name="pref_virtual_display_dpi_title">Mirrored Display DPI (0 = keep default)</string>
+    <string name="pref_virtual_display_width_title">Virtual Display Width (0 = auto)</string>
+    <string name="pref_virtual_display_height_title">Virtual Display Height (0 = auto)</string>
+    <string name="pref_delay_destroy_time_title">Keep Display Alive After Exit (seconds)</string>
+    <string name="pref_screen_off_replace_lock_screen_title">Screen Off Only</string>
+    <string name="pref_screen_off_replace_lock_screen_summary">Recommended: power key turns off only the phone display, keeping Android Auto input working</string>
+    <string name="pref_screen_off_black_overlay_fallback_title">Black Overlay Fallback</string>
+    <string name="pref_screen_off_black_overlay_fallback_summary">When SurfaceControl display power fails (e.g. Android 17), use a black overlay instead. Keeps AA input working but does not truly turn off the screen.</string>
+    <string name="pref_debug_input_injection_log_title">Debug Input Injection Log</string>
+    <string name="pref_debug_input_injection_log_summary">Log every touch event through the full pipeline. Enable for troubleshooting, disable for performance.</string>
+    <string name="pref_export_diagnostic_log_title">Export Diagnostic Log</string>
+    <string name="pref_export_diagnostic_log_summary">Export captured diagnostic log to file for analysis</string>
+    <string name="pref_close_launcher_dashboard_title">Block AA Split Screen</string>
+    <string name="pref_close_launcher_dashboard_summary">Hide Android Auto\'s split-screen / dashboard so the mirrored app uses the full screen</string>
+    <string name="pref_force_right_angle_title">Force Right Angle</string>
+    <string name="pref_force_right_angle_summary">Square off the projected screen corners (disable rounded corners)</string>
+    <string name="pref_display_ime_policy_title">Keyboard (IME) Display</string>
+    <string name="pref_voice_assist_shell_title">Voice Assistant Shell</string>
+    <string name="pref_voice_assist_shell_summary">Root shell command to run on long-press of the assistant key. Empty = use Android Auto\'s built-in assistant. Example: am start com.miui.voiceassist/com.xiaomi.voiceassistant.CTAAlertActivity</string>
+
+    <string name="pref_category_shell_title">Shell Commands</string>
+    <string name="pref_create_vd_before_title">Execute Before Creating Virtual Display</string>
+    <string name="pref_destroy_vd_after_title">Execute After Destroying Virtual Display</string>
+
+    <string name="pref_category_android_auto_title">Advanced (optional)</string>
+    <string name="pref_category_android_auto_summary">Inject extra system properties into Android Auto\'s processes (one \"name=value\" per line). Leave blank unless a guide tells you to set something — wrong values can break projection.</string>
+    <string name="pref_gearhead_props_title">Android Auto app properties</string>
+    <string name="pref_gearhead_props_summary">Injected into com.google.android.projection.gearhead</string>
+    <string name="pref_gms_car_props_title">Play Services Car properties</string>
+    <string name="pref_gms_car_props_summary">Injected into com.google.android.gms.car</string>
+
+    <string name="pref_category_about_title">About</string>
+    <string name="pref_github_link_title">Source code &amp; updates</string>
+
+    <string name="pref_category_credit_title">Credit</string>
+    <string name="pref_upstream_koala_summary">Direct upstream fork</string>
+    <string name="pref_upstream_nitsuya_summary">Original project</string>
+
+    <string name="app_picker_search_hint">Search by app name or package</string>
+    <string name="app_picker_none_title">None (not set)</string>
+    <string name="app_picker_none_summary">Do not launch a specific app</string>
+    <string name="app_picker_empty_result">No matching apps found</string>
+    <string name="app_picker_manual_input">Manual input</string>
+    <string name="app_picker_manual_input_hint">Package name (e.g. com.example.app)</string>
+    <string name="app_picker_not_set">Not set</string>
+    <string name="app_picker_summary_installed">%1$s (%2$s)</string>
+    <string name="app_picker_summary_not_installed">%1$s (not installed)</string>
+</resources>

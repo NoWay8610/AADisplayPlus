@@ -1,0 +1,21 @@
+*.iml
+.gradle
+/local.properties
+/.idea
+.DS_Store
+/build
+aa-display/build
+/captures
+.externalNativeBuild
+.cxx
+local.properties
+# Claude Code 本地开发配置与文档：仅本地保留，不入仓库、GitHub 不可见
+/CLAUDE.md
+aa-display/CLAUDE.md
+.claude/
+
+# Keystore files (signing credentials managed via GitHub Secrets)
+*.jks
+*.keystore
+*.base64
+*.env

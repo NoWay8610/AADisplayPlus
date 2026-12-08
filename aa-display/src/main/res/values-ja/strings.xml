@@ -1,0 +1,81 @@
+<resources>
+    <string name="app_name">AADisplay-101</string>
+    <string name="unknown_error">不明なエラー</string>
+    <string name="details">詳細</string>
+    <string name="settings">設定</string>
+    <string name="info_system_version">システムバージョン</string>
+    <string name="info_root_privilege">Root 権限</string>
+    <string name="activated">有効化済み</string>
+    <string name="need_reboot">再起動が必要です</string>
+    <string name="need_LSPosed">LSPosed での有効化が必要です</string>
+    <string name="not_activated">未有効化</string>
+    <string name="reboot">再起動</string>
+
+    <string name="yes_label">あり</string>
+    <string name="no_label">なし</string>
+    <string name="version_mismatch_format">システム側: %1$s\nモジュール側: %2$s</string>
+
+    <string name="toast_enable_debug_log_first">先に「入力インジェクションのデバッグログ」を有効にしてください</string>
+    <string name="toast_log_exported">ログをエクスポートしました:\n%1$s</string>
+    <string name="toast_export_failed">エクスポートに失敗しました</string>
+    <string name="toast_key_not_supported">キーコード [%1$d] は未対応です</string>
+    <string name="toast_steering_not_set">ステアリングボタン [%1$d] は未設定です</string>
+    <string name="toast_steering_long_press_not_set">ステアリング長押し [%1$d] は未設定です</string>
+    <string name="toast_steering_double_click_not_set">ステアリング2回押し [%1$d] は未設定です</string>
+
+    <string name="pref_category_base_title">基本設定</string>
+    <string name="pref_auto_open_title">自動起動</string>
+    <string name="pref_auto_open_summary">Android Auto 接続時にアプリを自動で開く</string>
+    <string name="pref_launcher_package_title">起動時に開くアプリ</string>
+    <string name="pref_launcher_package_summary">仮想ディスプレイ作成時に起動するアプリ（未設定可）</string>
+    <string name="pref_home_package_title">ホームアプリ</string>
+    <string name="pref_home_package_summary">ホームキー押下時に起動するアプリ</string>
+    <string name="pref_android_auto_dpi_title">Android Auto の DPI（0 = デフォルト維持）</string>
+    <string name="pref_virtual_display_dpi_title">ミラー画面の DPI（0 = デフォルト維持）</string>
+    <string name="pref_virtual_display_width_title">仮想ディスプレイの幅（0 = 自動）</string>
+    <string name="pref_virtual_display_height_title">仮想ディスプレイの高さ（0 = 自動）</string>
+    <string name="pref_delay_destroy_time_title">終了後のディスプレイ保持時間（秒）</string>
+    <string name="pref_screen_off_replace_lock_screen_title">画面消灯のみ（ロックしない）</string>
+    <string name="pref_screen_off_replace_lock_screen_summary">推奨: 電源ボタンで端末画面のみを消灯し、Android Auto の操作を維持します</string>
+    <string name="pref_screen_off_black_overlay_fallback_title">黒オーバーレイによる代替</string>
+    <string name="pref_screen_off_black_overlay_fallback_summary">SurfaceControl による画面消灯に失敗する場合（Android 17 など）、代わりに黒画面を重ねます。AA の操作は維持されますが画面自体は消灯しません。</string>
+    <string name="pref_debug_input_injection_log_title">入力インジェクションのデバッグログ</string>
+    <string name="pref_debug_input_injection_log_summary">すべてのタッチイベントの処理経路を記録します。調査時のみ有効にし、通常はパフォーマンスのため無効にしてください。</string>
+    <string name="pref_export_diagnostic_log_title">診断ログをエクスポート</string>
+    <string name="pref_export_diagnostic_log_summary">解析用に記録した診断ログをファイルへ出力します</string>
+    <string name="pref_close_launcher_dashboard_title">AA 分割画面を無効化</string>
+    <string name="pref_close_launcher_dashboard_summary">Android Auto の分割画面／ダッシュボードを非表示にし、ミラー表示を全画面にします</string>
+    <string name="pref_force_right_angle_title">画面の角を直角にする</string>
+    <string name="pref_force_right_angle_summary">投影画面の角丸を無効化して直角にします</string>
+    <string name="pref_display_ime_policy_title">キーボード（IME）の表示先</string>
+    <string name="pref_voice_assist_shell_title">音声アシスタント用シェルコマンド</string>
+    <string name="pref_voice_assist_shell_summary">アシスタントキー長押し時に実行する Root シェルコマンド。空欄の場合は Android Auto 標準のアシスタントを使用します。例: am start com.miui.voiceassist/com.xiaomi.voiceassistant.CTAAlertActivity</string>
+
+    <string name="pref_category_shell_title">シェルコマンド</string>
+    <string name="pref_create_vd_before_title">仮想ディスプレイ作成前に実行</string>
+    <string name="pref_destroy_vd_after_title">仮想ディスプレイ破棄後に実行</string>
+
+    <string name="pref_category_android_auto_title">詳細設定（任意）</string>
+    <string name="pref_category_android_auto_summary">Android Auto のプロセスに追加のシステムプロパティを注入します（1行につき「name=value」形式）。誤った値は投影不良の原因になるため、案内がない限り空欄のままにしてください。</string>
+    <string name="pref_gearhead_props_title">Android Auto アプリのプロパティ</string>
+    <string name="pref_gearhead_props_summary">com.google.android.projection.gearhead に注入されます</string>
+    <string name="pref_gms_car_props_title">Play 開発者サービス Car のプロパティ</string>
+    <string name="pref_gms_car_props_summary">com.google.android.gms.car に注入されます</string>
+
+    <string name="pref_category_about_title">このアプリについて</string>
+    <string name="pref_github_link_title">ソースコードと更新</string>
+
+    <string name="pref_category_credit_title">クレジット</string>
+    <string name="pref_upstream_koala_summary">直接のフォーク元</string>
+    <string name="pref_upstream_nitsuya_summary">オリジナルプロジェクト</string>
+
+    <string name="app_picker_search_hint">アプリ名またはパッケージ名で検索</string>
+    <string name="app_picker_none_title">なし（未設定）</string>
+    <string name="app_picker_none_summary">特定のアプリを起動しない</string>
+    <string name="app_picker_empty_result">一致するアプリが見つかりません</string>
+    <string name="app_picker_manual_input">手動入力</string>
+    <string name="app_picker_manual_input_hint">パッケージ名（例: com.example.app）</string>
+    <string name="app_picker_not_set">未設定</string>
+    <string name="app_picker_summary_installed">%1$s (%2$s)</string>
+    <string name="app_picker_summary_not_installed">%1$s（未インストール）</string>
+</resources>

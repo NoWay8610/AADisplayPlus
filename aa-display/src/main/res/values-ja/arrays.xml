@@ -1,0 +1,6 @@
+<resources>
+    <string-array name="ime_policy_keys">
+        <item>仮想ディスプレイ</item>
+        <item>端末のメイン画面</item>
+    </string-array>
+</resources>
