@@ -42,6 +42,7 @@ object AndroidHook : BaseHook() {
         hookActivityManagerService(ctx)
         hookDisplayLaunchPermission(ctx)
         hookDisplayGroupIsolation(ctx)
+        CarLocationHook.init(ctx)
     }
 
     private fun hookPackageService(ctx: XposedRuntimeContext) {

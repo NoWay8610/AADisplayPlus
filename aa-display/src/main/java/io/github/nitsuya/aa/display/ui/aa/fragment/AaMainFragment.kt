@@ -28,6 +28,7 @@ import io.github.nitsuya.aa.display.ui.aa.MediaSessionBridge
 import io.github.nitsuya.aa.display.ui.aa.MediaUiState
 import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
 import io.github.nitsuya.aa.display.util.CarGpsPolicy
 import io.github.nitsuya.aa.display.util.MediaBarPosition
 import java.util.Locale
@@ -305,6 +306,11 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         carGpsBridge = CarGpsBridge(requireContext()) { snapshot ->
             renderGpsSnapshot(snapshot)
         }
+        baseBinding.btnGpsOverrideToggle.setOnClickListener {
+            val nextEnabled = !AADisplayConfig.CarGpsOverrideEnabled.get(config)
+            config.edit().putBoolean(AADisplayConfig.CarGpsOverrideEnabled.key, nextEnabled).apply()
+            refreshGpsConfig()
+        }
     }
 
     private fun refreshMediaBarConfig() {
@@ -324,6 +330,9 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
 
     private fun refreshGpsConfig() {
         val overrideEnabled = AADisplayConfig.CarGpsOverrideEnabled.get(config)
+        val overrideMode = CarGpsOverrideMode.fromConfig(AADisplayConfig.CarGpsOverrideMode.get(config))
+        val staleTimeoutSec = AADisplayConfig.CarGpsStaleTimeoutSec.get(config)
+        val staleTimeoutMs = CarGpsPolicy.staleTimeoutSecondsToMs(staleTimeoutSec)
         val debugEnabled = AADisplayConfig.GpsDebugBarEnabled.get(config)
         val position = MediaBarPosition.fromConfig(AADisplayConfig.GpsDebugBarPosition.get(config))
         if (lastGpsDebugEnabled != debugEnabled || lastGpsDebugPosition != position) {
@@ -331,7 +340,12 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             lastGpsDebugPosition = position
             applyGpsDebugBarLayout(debugEnabled, position)
         }
-        carGpsBridge?.updateConfig(overrideEnabled = overrideEnabled, debugEnabled = debugEnabled)
+        carGpsBridge?.updateConfig(
+            overrideEnabled = overrideEnabled,
+            overrideMode = overrideMode,
+            staleTimeoutMs = staleTimeoutMs,
+            debugEnabled = debugEnabled,
+        )
     }
 
     private fun dockContainerFor(position: MediaBarPosition): LinearLayout {
@@ -427,39 +441,87 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
 
         moveToDock(bar, dockContainerFor(position))
         if (position.isHorizontalBar) {
+            bar.orientation = LinearLayout.HORIZONTAL
+            bar.gravity = Gravity.CENTER_VERTICAL
             bar.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
             bar.setPadding(dp(10), dp(4), dp(10), dp(4))
+            baseBinding.gpsDebugTextContainer.layoutParams = LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f,
+            )
+            baseBinding.btnGpsOverrideToggle.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = dp(8)
+                topMargin = 0
+            }
         } else {
+            bar.orientation = LinearLayout.VERTICAL
+            bar.gravity = Gravity.START
             bar.layoutParams = LinearLayout.LayoutParams(
                 dp(210),
                 LinearLayout.LayoutParams.MATCH_PARENT,
             )
             bar.setPadding(dp(8), dp(10), dp(8), dp(10))
+            baseBinding.gpsDebugTextContainer.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                0f,
+            )
+            baseBinding.btnGpsOverrideToggle.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                marginStart = 0
+                topMargin = dp(8)
+            }
         }
         bar.visibility = View.VISIBLE
     }
 
     private fun renderGpsSnapshot(snapshot: GpsDebugSnapshot) {
         if (lastGpsDebugEnabled != true) return
+        val modeTag = if (snapshot.overrideMode == CarGpsOverrideMode.SYSTEM) "SYS" else "MOCK"
         val statusText = when (snapshot.overrideStatus) {
             GpsOverrideStatus.OFF -> "OFF"
-            GpsOverrideStatus.WAITING -> "WAIT"
-            GpsOverrideStatus.ACTIVE -> "ACTIVE"
+            GpsOverrideStatus.WAITING -> "WAIT($modeTag)"
+            GpsOverrideStatus.ACTIVE -> "ACTIVE($modeTag)"
             GpsOverrideStatus.NO_PERMISSION -> "NO_MOCK_PERM"
+            GpsOverrideStatus.SYSTEM_UNAVAILABLE -> "SYS_UNAVAIL"
         }
+        val toText = if (snapshot.staleTimeoutMs <= 0L) "OFF" else "${snapshot.staleTimeoutMs / 1000L}s"
         val sensorsText = if (snapshot.supportedSensors.isEmpty()) {
             "none"
         } else {
             snapshot.supportedSensors.joinToString(",")
         }
+        val regText = if (snapshot.registeredSensors.isEmpty()) {
+            "none"
+        } else {
+            snapshot.registeredSensors.joinToString(",")
+        }
+        val errSuffix = snapshot.carSensorDiagnostic?.let { " ERR:$it" } ?: ""
         val sideMode = lastGpsDebugPosition?.isHorizontalBar == false
         baseBinding.tvGpsHeader.text = if (sideMode) {
-            "OVR:$statusText\nSENS:$sensorsText"
+            "OVR:$statusText TO:$toText\nSENS:$sensorsText REG:$regText${snapshot.carSensorDiagnostic?.let { "\nERR:$it" } ?: ""}"
         } else {
-            "OVR:$statusText  CAR_CONN:${if (snapshot.carConnected) "Y" else "N"}  SENS:$sensorsText"
+            "OVR:$statusText  TO:$toText  CAR:${if (snapshot.carConnected) "Y" else "N"}  SENS:$sensorsText  REG:$regText$errSuffix"
+        }
+        baseBinding.btnGpsOverrideToggle.apply {
+            if (snapshot.overrideEnabled) {
+                text = "OVR: ON"
+                setBackgroundColor(Color.parseColor("#FF2E7D32"))
+                setTextColor(Color.WHITE)
+            } else {
+                text = "OVR: OFF"
+                setBackgroundColor(Color.parseColor("#FF37474F"))
+                setTextColor(Color.parseColor("#CCFFFFFF"))
+            }
         }
 
         val carLoc = snapshot.carLocation
@@ -512,7 +574,12 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                 val hdg = if (devLoc.hasBearing()) String.format(Locale.US, "%.0f°", devLoc.bearing) else "-"
                 val spd = if (devLoc.hasSpeed()) String.format(Locale.US, "%.1fkm/h", CarGpsPolicy.mpsToKmh(devLoc.speed)) else "-"
                 val acc = if (devLoc.hasAccuracy()) String.format(Locale.US, "%.0fm", devLoc.accuracy) else "-"
-                val src = if (snapshot.deviceIsMock) "MOCK" else (devLoc.provider ?: "dev")
+                val srcBase = if (snapshot.deviceIsMock) "MOCK" else (devLoc.provider ?: "dev")
+                val src = if (snapshot.hasDeviceLocationPermission && !snapshot.hasFineLocationPermission) {
+                    "$srcBase (COARSE)"
+                } else {
+                    srcBase
+                }
                 if (sideMode) {
                     String.format(
                         Locale.US,

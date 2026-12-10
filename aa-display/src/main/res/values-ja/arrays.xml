@@ -10,4 +10,9 @@
         <item>左</item>
         <item>右</item>
     </string-array>
+
+    <string-array name="car_gps_override_mode_keys">
+        <item>システム注入（非モック・仮の現在地不要）</item>
+        <item>仮の現在地（Mock Location）</item>
+    </string-array>
 </resources>

@@ -177,6 +177,23 @@
             app:summary="@string/pref_car_gps_override_enabled_summary"
             app:iconSpaceReserved="false"/>
 
+        <ListPreference
+            app:key="CarGpsOverrideMode"
+            app:defaultValue="system"
+            app:title="@string/pref_car_gps_override_mode_title"
+            app:entries="@array/car_gps_override_mode_keys"
+            app:entryValues="@array/car_gps_override_mode_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            android:inputType="number"
+            app:defaultValue="5"
+            app:key="CarGpsStaleTimeoutSec"
+            app:title="@string/pref_car_gps_stale_timeout_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
         <rikka.material.preference.MaterialSwitchPreference
             app:defaultValue="false"
             app:key="GpsDebugBarEnabled"

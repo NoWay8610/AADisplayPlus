@@ -96,9 +96,12 @@
 
     <string name="pref_category_car_gps_title">Car GPS / Location</string>
     <string name="pref_car_gps_override_enabled_title">Override Location with Car GPS</string>
-    <string name="pref_car_gps_override_enabled_summary">Inject car head-unit GPS/compass/speed via Mock Location (falls back to phone GPS when unavailable)</string>
+    <string name="pref_car_gps_override_enabled_summary">Inject car head-unit GPS/compass/speed (falls back to phone GPS when unavailable)</string>
+    <string name="pref_car_gps_override_mode_title">GPS Override Method</string>
+    <string name="pref_car_gps_stale_timeout_title">Car GPS Stale Timeout (sec, 0 = disabled)</string>
     <string name="pref_gps_debug_bar_enabled_title">Show GPS Debug Bar</string>
     <string name="pref_gps_debug_bar_enabled_summary">Display Car GPS and Phone GPS info along the screen edge</string>
     <string name="pref_gps_debug_bar_position_title">GPS Debug Bar Position</string>
     <string name="toast_car_gps_mock_location_hint">Set AADisplay-101 as Mock Location app in Developer Options to allow GPS override</string>
+    <string name="toast_car_gps_system_inject_hint">System injection enabled (non-mock; reboot once after installing this update)</string>
 </resources>

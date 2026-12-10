@@ -17,6 +17,8 @@ import android.support.car.hardware.CarSensorEvent
 import android.support.car.hardware.CarSensorManager
 import android.util.Log
 import androidx.core.content.ContextCompat
+import io.github.nitsuya.aa.display.CoreApi
+import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
 import io.github.nitsuya.aa.display.util.CarGpsPolicy
 
 enum class GpsOverrideStatus {
@@ -24,11 +26,13 @@ enum class GpsOverrideStatus {
     WAITING,
     ACTIVE,
     NO_PERMISSION,
+    SYSTEM_UNAVAILABLE,
 }
 
 data class GpsDebugSnapshot(
     val carConnected: Boolean,
     val supportedSensors: Set<String>,
+    val registeredSensors: Set<String>,
     val carLocation: Location?,
     val carUpdateElapsedMs: Long?,
     val compassBearing: Float?,
@@ -36,7 +40,11 @@ data class GpsDebugSnapshot(
     val deviceLocation: Location?,
     val deviceIsMock: Boolean,
     val hasDeviceLocationPermission: Boolean,
+    val hasFineLocationPermission: Boolean,
+    val carSensorDiagnostic: String?,
     val overrideEnabled: Boolean,
+    val overrideMode: CarGpsOverrideMode,
+    val staleTimeoutMs: Long,
     val overrideStatus: GpsOverrideStatus,
     val nowElapsedMs: Long,
 )
@@ -60,6 +68,9 @@ class CarGpsBridge(
     private var carSensorManager: CarSensorManager? = null
     private var carConnected = false
     private val supportedSensors = LinkedHashSet<String>()
+    private val registeredSensors = LinkedHashSet<String>()
+    private var carSensorDiagnostic: String? = null
+    private var lastFinePermissionState: Boolean? = null
     private var carLocation: Location? = null
     private var carUpdateElapsedMs: Long? = null
     private var compassBearing: Float? = null
@@ -69,15 +80,19 @@ class CarGpsBridge(
     private var deviceListenerRegistered = false
 
     private var overrideEnabled = false
+    private var overrideMode = CarGpsOverrideMode.SYSTEM
+    private var staleTimeoutMs = CarGpsPolicy.DEFAULT_STALE_TIMEOUT_MS
     private var debugEnabled = false
     private var overrideStatus = GpsOverrideStatus.OFF
     private val activeTestProviders = LinkedHashSet<String>()
+    private var systemInjectionActive = false
     private var mockPermissionDenied = false
     private var tickScheduled = false
 
     private val tickRunnable = object : Runnable {
         override fun run() {
             if (!tickScheduled) return
+            maybeRetryCarSensors()
             evaluateStaleFallback()
             emitSnapshot()
             mainHandler.postDelayed(this, TICK_INTERVAL_MS)
@@ -106,14 +121,20 @@ class CarGpsBridge(
     fun attachCar(car: Car) {
         detachCar()
         carConnected = true
+        var managerError: Throwable? = null
         val manager = runCatching {
             car.getCarManager(Car.SENSOR_SERVICE) as? CarSensorManager
         }.onFailure { e ->
+            managerError = e
             Log.w(TAG, "getCarManager(SENSOR_SERVICE) failed", e)
         }.getOrNull()
         carSensorManager = manager
         if (manager != null) {
             registerCarSensors(manager)
+        } else {
+            carSensorDiagnostic = managerError?.let {
+                "MGR:${CarGpsPolicy.summarizeSensorError(it)}"
+            } ?: "NO_MGR"
         }
         updateTickAndListeners()
         emitSnapshot()
@@ -126,36 +147,56 @@ class CarGpsBridge(
         carSensorManager = null
         carConnected = false
         supportedSensors.clear()
+        registeredSensors.clear()
+        carSensorDiagnostic = null
+        lastFinePermissionState = null
         carLocation = null
         carUpdateElapsedMs = null
         compassBearing = null
         carSpeedMps = null
         removeAllTestProviders()
+        clearSystemLocation()
         overrideStatus = if (overrideEnabled) GpsOverrideStatus.WAITING else GpsOverrideStatus.OFF
         updateTickAndListeners()
         emitSnapshot()
     }
 
-    fun updateConfig(overrideEnabled: Boolean, debugEnabled: Boolean) {
+    fun updateConfig(
+        overrideEnabled: Boolean,
+        overrideMode: CarGpsOverrideMode,
+        staleTimeoutMs: Long,
+        debugEnabled: Boolean,
+    ) {
         val overrideChanged = this.overrideEnabled != overrideEnabled
+        val modeChanged = this.overrideMode != overrideMode
         this.overrideEnabled = overrideEnabled
+        this.overrideMode = overrideMode
+        this.staleTimeoutMs = staleTimeoutMs
         this.debugEnabled = debugEnabled
-        if (overrideChanged) {
+        if (overrideChanged || modeChanged) {
             mockPermissionDenied = false
         }
-        if (!overrideEnabled) {
+        if (modeChanged || !overrideEnabled) {
             removeAllTestProviders()
+            clearSystemLocation()
+        }
+        if (!overrideEnabled) {
             overrideStatus = GpsOverrideStatus.OFF
         } else {
-            val fresh = CarGpsPolicy.isFresh(carUpdateElapsedMs, SystemClock.elapsedRealtime())
+            val fresh = CarGpsPolicy.isFresh(carUpdateElapsedMs, SystemClock.elapsedRealtime(), staleTimeoutMs)
             val loc = carLocation
             if (fresh && loc != null) {
-                injectMockLocation(loc)
+                applyOverrideLocation(loc)
             } else {
-                overrideStatus = if (mockPermissionDenied) GpsOverrideStatus.NO_PERMISSION else GpsOverrideStatus.WAITING
+                overrideStatus = if (overrideMode == CarGpsOverrideMode.MOCK && mockPermissionDenied) {
+                    GpsOverrideStatus.NO_PERMISSION
+                } else {
+                    GpsOverrideStatus.WAITING
+                }
             }
         }
         updateTickAndListeners()
+        maybeRetryCarSensors()
         emitSnapshot()
     }
 
@@ -167,9 +208,26 @@ class CarGpsBridge(
         detachCar()
     }
 
+    private fun hasFineLocationPermission(): Boolean {
+        return ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
     private fun registerCarSensors(manager: CarSensorManager) {
+        val fineGranted = hasFineLocationPermission()
+        lastFinePermissionState = fineGranted
         supportedSensors.clear()
-        val types = runCatching { manager.supportedSensors }.getOrNull()
+        registeredSensors.clear()
+        val diagnostics = mutableListOf<String>()
+
+        val types = runCatching { manager.supportedSensors }
+            .onFailure { e ->
+                Log.w(TAG, "supportedSensors failed", e)
+                diagnostics.add("SUP:${CarGpsPolicy.summarizeSensorError(e)}")
+            }
+            .getOrNull()
         if (types != null) {
             types.forEach { t ->
                 when (t) {
@@ -186,31 +244,78 @@ class CarGpsBridge(
             CarSensorManager.SENSOR_TYPE_CAR_SPEED to "SPD",
         )
         targetTypes.forEach { (sensorType, label) ->
-            val supported = runCatching { manager.isSensorSupported(sensorType) }.getOrDefault(false)
-            if (supported) {
-                supportedSensors.add(label)
-                val added = runCatching {
-                    manager.addListener(carSensorListener, sensorType, CarSensorManager.SENSOR_RATE_UI)
+            val supported = runCatching { manager.isSensorSupported(sensorType) }
+                .getOrDefault(label in supportedSensors)
+            if (!supported) return@forEach
+            supportedSensors.add(label)
+
+            if (sensorType == CarSensorManager.SENSOR_TYPE_LOCATION && !fineGranted) {
+                diagnostics.add("LOC:NO_FINE_PERM")
+                return@forEach
+            }
+
+            var added = false
+            var lastError: Throwable? = null
+            for (rate in CarGpsPolicy.PREFERRED_CAR_SENSOR_RATES) {
+                val ok = runCatching {
+                    manager.addListener(carSensorListener, sensorType, rate)
                 }.onFailure { e ->
-                    Log.w(TAG, "addListener failed for $label", e)
+                    lastError = e
+                    Log.w(TAG, "addListener failed for $label rate=$rate", e)
                 }.getOrDefault(false)
-                if (added) {
-                    runCatching { manager.getLatestSensorEvent(sensorType) }.getOrNull()?.let { latest ->
-                        handleCarSensorEvent(latest)
-                    }
+                if (ok) {
+                    added = true
+                    break
                 }
             }
+
+            if (added) {
+                registeredSensors.add(label)
+                runCatching { manager.getLatestSensorEvent(sensorType) }.getOrNull()?.let { latest ->
+                    handleCarSensorEvent(latest)
+                }
+            } else {
+                diagnostics.add("$label:${CarGpsPolicy.summarizeSensorError(lastError) ?: "DENIED"}")
+            }
         }
+        carSensorDiagnostic = diagnostics.takeIf { it.isNotEmpty() }?.joinToString(";")
+    }
+
+    private fun maybeRetryCarSensors() {
+        val manager = carSensorManager ?: return
+        if (!carConnected) return
+        val fineNow = hasFineLocationPermission()
+        if (fineNow && lastFinePermissionState != true) {
+            runCatching { manager.removeListener(carSensorListener) }
+            registerCarSensors(manager)
+        }
+    }
+
+    private fun decodeLocationFromEvent(event: CarSensorEvent): Location? {
+        val decoded = CarGpsPolicy.decodeCarLocation(event.intValues, event.floatValues)
+        if (decoded != null) {
+            return Location("Car-GPS").apply {
+                latitude = decoded.latitude
+                longitude = decoded.longitude
+                decoded.accuracy?.let { accuracy = it }
+                decoded.altitude?.let { altitude = it }
+                decoded.speed?.let { speed = it }
+                decoded.bearing?.let { bearing = it }
+                elapsedRealtimeNanos = if (event.timestamp > 0L) event.timestamp else SystemClock.elapsedRealtimeNanos()
+                time = System.currentTimeMillis()
+            }
+        }
+        return runCatching { event.getLocation(null) }.getOrNull()
     }
 
     private fun handleCarSensorEvent(event: CarSensorEvent) {
         when (event.sensorType) {
             CarSensorManager.SENSOR_TYPE_LOCATION -> {
-                val loc = runCatching { event.getLocation(null) }.getOrNull() ?: return
+                val loc = decodeLocationFromEvent(event) ?: return
                 carLocation = Location(loc)
                 carUpdateElapsedMs = SystemClock.elapsedRealtime()
                 if (overrideEnabled) {
-                    injectMockLocation(loc)
+                    applyOverrideLocation(loc)
                 }
                 emitSnapshot()
             }
@@ -229,17 +334,26 @@ class CarGpsBridge(
 
     private fun evaluateStaleFallback() {
         if (!overrideEnabled) return
-        if (activeTestProviders.isNotEmpty() && !CarGpsPolicy.isFresh(carUpdateElapsedMs, SystemClock.elapsedRealtime())) {
-            Log.i(TAG, "car GPS stale (> ${CarGpsPolicy.DEFAULT_STALE_TIMEOUT_MS}ms); falling back to device GPS")
+        if ((activeTestProviders.isNotEmpty() || systemInjectionActive) &&
+            !CarGpsPolicy.isFresh(carUpdateElapsedMs, SystemClock.elapsedRealtime(), staleTimeoutMs)
+        ) {
+            Log.i(TAG, "car GPS stale (> ${staleTimeoutMs}ms); falling back to device GPS")
             removeAllTestProviders()
-            overrideStatus = if (mockPermissionDenied) GpsOverrideStatus.NO_PERMISSION else GpsOverrideStatus.WAITING
+            clearSystemLocation()
+            overrideStatus = if (overrideMode == CarGpsOverrideMode.MOCK && mockPermissionDenied) {
+                GpsOverrideStatus.NO_PERMISSION
+            } else {
+                GpsOverrideStatus.WAITING
+            }
         }
     }
 
-    private fun injectMockLocation(source: Location) {
-        val manager = locationManager ?: return
-        val nowMs = System.currentTimeMillis()
-        val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
+    private fun buildPreparedLocation(
+        provider: String,
+        source: Location,
+        nowMs: Long,
+        nowElapsedNanos: Long,
+    ): Location {
         val effectiveBearing = CarGpsPolicy.effectiveBearing(
             locationBearing = if (source.hasBearing()) source.bearing else null,
             hasLocationBearing = source.hasBearing(),
@@ -250,21 +364,55 @@ class CarGpsBridge(
             hasLocationSpeed = source.hasSpeed(),
             carSpeedMps = carSpeedMps,
         )
+        return Location(provider).apply {
+            latitude = source.latitude
+            longitude = source.longitude
+            if (source.hasAltitude()) altitude = source.altitude
+            accuracy = if (source.hasAccuracy() && source.accuracy > 0f) source.accuracy else 5.0f
+            if (effectiveBearing != null) bearing = effectiveBearing
+            if (effectiveSpeed != null) speed = effectiveSpeed
+            time = nowMs
+            elapsedRealtimeNanos = nowElapsedNanos
+            isMock = false
+        }
+    }
+
+    private fun applyOverrideLocation(source: Location) {
+        if (overrideMode == CarGpsOverrideMode.SYSTEM) {
+            if (activeTestProviders.isNotEmpty()) {
+                removeAllTestProviders()
+            }
+            val prepared = buildPreparedLocation(
+                provider = "Car-GPS",
+                source = source,
+                nowMs = System.currentTimeMillis(),
+                nowElapsedNanos = SystemClock.elapsedRealtimeNanos(),
+            )
+            val ok = runCatching { CoreApi.updateCarLocation(prepared, staleTimeoutMs) }.getOrDefault(false)
+            systemInjectionActive = ok
+            overrideStatus = if (ok) GpsOverrideStatus.ACTIVE else GpsOverrideStatus.SYSTEM_UNAVAILABLE
+        } else {
+            clearSystemLocation()
+            injectMockLocation(source)
+        }
+    }
+
+    private fun clearSystemLocation() {
+        if (!systemInjectionActive) return
+        systemInjectionActive = false
+        runCatching { CoreApi.clearCarLocation() }
+    }
+
+    private fun injectMockLocation(source: Location) {
+        val manager = locationManager ?: return
+        val nowMs = System.currentTimeMillis()
+        val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
 
         var anySuccess = false
         for (provider in MOCK_PROVIDERS) {
             try {
                 ensureTestProvider(manager, provider)
-                val mockLoc = Location(provider).apply {
-                    latitude = source.latitude
-                    longitude = source.longitude
-                    if (source.hasAltitude()) altitude = source.altitude
-                    accuracy = if (source.hasAccuracy() && source.accuracy > 0f) source.accuracy else 5.0f
-                    if (effectiveBearing != null) bearing = effectiveBearing
-                    if (effectiveSpeed != null) speed = effectiveSpeed
-                    time = nowMs
-                    elapsedRealtimeNanos = nowElapsedNanos
-                }
+                val mockLoc = buildPreparedLocation(provider, source, nowMs, nowElapsedNanos)
                 manager.setTestProviderLocation(provider, mockLoc)
                 anySuccess = true
             } catch (e: SecurityException) {
@@ -372,6 +520,7 @@ class CarGpsBridge(
             GpsDebugSnapshot(
                 carConnected = carConnected,
                 supportedSensors = supportedSensors.toSet(),
+                registeredSensors = registeredSensors.toSet(),
                 carLocation = carLocation,
                 carUpdateElapsedMs = carUpdateElapsedMs,
                 compassBearing = compassBearing,
@@ -379,7 +528,11 @@ class CarGpsBridge(
                 deviceLocation = devLoc,
                 deviceIsMock = devIsMock,
                 hasDeviceLocationPermission = hasDeviceLocationPermission(),
+                hasFineLocationPermission = hasFineLocationPermission(),
+                carSensorDiagnostic = carSensorDiagnostic,
                 overrideEnabled = overrideEnabled,
+                overrideMode = overrideMode,
+                staleTimeoutMs = staleTimeoutMs,
                 overrideStatus = overrideStatus,
                 nowElapsedMs = SystemClock.elapsedRealtime(),
             )

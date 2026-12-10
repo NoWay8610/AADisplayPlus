@@ -11,7 +11,13 @@ object BridgeService {
 
     private const val TAG = "AADisplay_Bridge"
 
+    @Volatile
     private var appUid = 0
+
+    fun isAuthorizedCaller(): Boolean {
+        val uid = Binder.getCallingUid()
+        return uid == Process.SYSTEM_UID || (appUid > 0 && uid == appUid)
+    }
 
     fun register(ctx: XposedRuntimeContext, pms: IPackageManager) {
         log(TAG, "Initialize AADisplayService - Version ${BuildConfig.VERSION_NAME}(${BuildConfig.VERSION_CODE})")

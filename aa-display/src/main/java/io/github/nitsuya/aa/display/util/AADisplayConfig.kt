@@ -31,6 +31,8 @@ sealed class AADisplayConfig<T>(val key: String) {
     object MediaBarEnabled: BooleanConfig("MediaBarEnabled", false)
     object MediaBarPosition: StringConfig("MediaBarPosition", "bottom")
     object CarGpsOverrideEnabled: BooleanConfig("CarGpsOverrideEnabled", false)
+    object CarGpsOverrideMode: StringConfig("CarGpsOverrideMode", "system")
+    object CarGpsStaleTimeoutSec: IntConfig("CarGpsStaleTimeoutSec", CarGpsPolicy.DEFAULT_STALE_TIMEOUT_SEC)
     object GpsDebugBarEnabled: BooleanConfig("GpsDebugBarEnabled", false)
     object GpsDebugBarPosition: StringConfig("GpsDebugBarPosition", "top")
     object VoiceAssistShell: StringConfig("VoiceAssistShell", null)

@@ -1,5 +1,6 @@
 package io.github.nitsuya.aa.display.xposed;
 
+import android.location.Location;
 import android.view.Surface;
 import android.view.SurfaceControl;
 import io.github.nitsuya.aa.display.xposed.IVirtualDisplayCreatedListener;
@@ -36,4 +37,7 @@ interface ICoreManager {
     void testCode(String action);
     void toast(String msg);
     void printLog(String tag, String msg);
+
+    boolean updateCarLocation(in Location location, long staleTimeoutMs);
+    void clearCarLocation();
 }

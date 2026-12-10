@@ -97,8 +97,11 @@
     <string name="pref_category_car_gps_title">車載 GPS / 位置情報</string>
     <string name="pref_car_gps_override_enabled_title">車載 GPS で位置情報を上書き</string>
     <string name="pref_car_gps_override_enabled_summary">車載器からの GPS・方位・車速で端末の位置情報を上書きします（途切れた場合は自動で自端末に戻ります）</string>
+    <string name="pref_car_gps_override_mode_title">位置情報の上書き方式</string>
+    <string name="pref_car_gps_stale_timeout_title">車載 GPS タイムアウト秒数（0 = 無効）</string>
     <string name="pref_gps_debug_bar_enabled_title">GPS デバッグバーを表示</string>
     <string name="pref_gps_debug_bar_enabled_summary">車載器から取得した位置情報と自端末の位置情報を比較表示します</string>
     <string name="pref_gps_debug_bar_position_title">GPS デバッグバーの表示位置</string>
     <string name="toast_car_gps_mock_location_hint">上書きするには開発者向けオプションの「仮の現在地情報アプリ」で AADisplay-101 を選択してください</string>
+    <string name="toast_car_gps_system_inject_hint">システム注入（非モック）を使用します。仮の現在地設定は不要です（初回インストール後は端末再起動が必要）</string>
 </resources>

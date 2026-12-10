@@ -1,5 +1,6 @@
 package io.github.nitsuya.aa.display.xposed
 
+import android.location.Location
 import android.os.IBinder.DeathRecipient
 import android.os.Parcel
 import android.os.RemoteException
@@ -20,8 +21,10 @@ object CoreManager : ICoreManager, DeathRecipient {
     private class ServiceProxy(private val obj: ICoreManager) : InvocationHandler {
         override fun invoke(proxy: Any?, method: Method, args: Array<out Any?>?): Any? {
             val result = method.invoke(obj, *args.orEmpty())
-            if (result == null) Log.i(TAG, "Call service method ${method.name}")
-            else Log.i(TAG, "Call service method ${method.name} with result " + result.toString().take(20))
+            if (method.name != "updateCarLocation" && method.name != "clearCarLocation") {
+                if (result == null) Log.i(TAG, "Call service method ${method.name}")
+                else Log.i(TAG, "Call service method ${method.name} with result " + result.toString().take(20))
+            }
             return result
         }
     }
@@ -133,6 +136,14 @@ object CoreManager : ICoreManager, DeathRecipient {
 
     override fun printLog(tag: String, msg: String){
         getService()?.printLog(tag, msg)
+    }
+
+    override fun updateCarLocation(location: Location?, staleTimeoutMs: Long): Boolean {
+        return runCatching { getService()?.updateCarLocation(location, staleTimeoutMs) ?: false }.getOrDefault(false)
+    }
+
+    override fun clearCarLocation() {
+        runCatching { getService()?.clearCarLocation() }
     }
 
     private fun getService(): ICoreManager? {

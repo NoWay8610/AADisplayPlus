@@ -22,4 +22,14 @@
         <item>left</item>
         <item>right</item>
     </string-array>
+
+    <string-array name="car_gps_override_mode_keys">
+        <item>System injection (non-mock, recommended)</item>
+        <item>Mock Location (Developer Options)</item>
+    </string-array>
+
+    <string-array name="car_gps_override_mode_values">
+        <item>system</item>
+        <item>mock</item>
+    </string-array>
 </resources>

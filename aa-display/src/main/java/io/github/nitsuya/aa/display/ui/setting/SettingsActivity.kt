@@ -17,6 +17,7 @@ import io.github.nitsuya.aa.display.databinding.ActivitySettingsBinding
 import io.github.nitsuya.aa.display.service.MediaNotificationListenerService
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
+import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
 
 
 class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsBinding::class.java) {
@@ -90,6 +91,21 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             findPreference<Preference>(AADisplayConfig.CarGpsOverrideEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
                 if (newValue == true) {
                     ensureLocationPermissionIfNeeded()
+                    val mode = CarGpsOverrideMode.fromConfig(
+                        AADisplayConfig.CarGpsOverrideMode.get(preferenceManager.sharedPreferences)
+                    )
+                    val hintRes = if (mode == CarGpsOverrideMode.MOCK) {
+                        R.string.toast_car_gps_mock_location_hint
+                    } else {
+                        R.string.toast_car_gps_system_inject_hint
+                    }
+                    Toast.makeText(requireContext(), hintRes, Toast.LENGTH_LONG).show()
+                }
+                true
+            }
+
+            findPreference<Preference>(AADisplayConfig.CarGpsOverrideMode.key)?.setOnPreferenceChangeListener { _, newValue ->
+                if (newValue == CarGpsOverrideMode.MOCK.configValue) {
                     Toast.makeText(requireContext(), R.string.toast_car_gps_mock_location_hint, Toast.LENGTH_LONG).show()
                 }
                 true

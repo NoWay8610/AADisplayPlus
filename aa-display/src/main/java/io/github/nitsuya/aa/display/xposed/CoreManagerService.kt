@@ -3,6 +3,7 @@ package io.github.nitsuya.aa.display.xposed
 import android.annotation.SuppressLint
 import android.app.*
 import android.content.*
+import android.location.Location
 import android.os.*
 import android.view.*
 import io.github.nitsuya.aa.display.BuildConfig
@@ -12,6 +13,7 @@ import io.github.nitsuya.aa.display.ui.window.DisplayWindow
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.ProjectionOwner
+import io.github.nitsuya.aa.display.xposed.hook.CarLocationHook
 import io.github.nitsuya.aa.display.xposed.util.Instances
 import io.github.nitsuya.template.bases.runIO
 import io.github.nitsuya.template.bases.runMain
@@ -422,5 +424,15 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
         runIO {
             log(tag, msg)
         }
+    }
+
+    override fun updateCarLocation(location: Location?, staleTimeoutMs: Long): Boolean {
+        if (!BridgeService.isAuthorizedCaller()) return false
+        return CarLocationHook.updateCarLocation(location, staleTimeoutMs)
+    }
+
+    override fun clearCarLocation() {
+        if (!BridgeService.isAuthorizedCaller()) return
+        CarLocationHook.clearCarLocation()
     }
 }
