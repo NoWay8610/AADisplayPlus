@@ -4,14 +4,19 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ResolveInfo
+import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.text.InputType
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.RelativeSizeSpan
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.core.graphics.drawable.toBitmap
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -37,28 +42,58 @@ object AppPickerDialog {
         val isNone: Boolean = false
     )
 
-    fun formatPackageSummary(context: Context, packageName: String?): String {
+    data class PackageDisplayInfo(
+        val label: String?,
+        val packageName: String,
+        val icon: Drawable?,
+    )
+
+    fun resolvePackageDisplay(context: Context, packageName: String?): PackageDisplayInfo {
         val pkg = packageName?.trim().orEmpty()
         if (pkg.isEmpty()) {
-            return context.getString(R.string.app_picker_not_set)
+            return PackageDisplayInfo(label = null, packageName = "", icon = null)
         }
+        val lookupPkg = pkg.substringBefore("/").trim()
         val pm = context.packageManager
-        val label = runCatching {
-            val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getApplicationInfo(pkg, PackageManager.ApplicationInfoFlags.of(0))
+        val appInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getApplicationInfo(lookupPkg, PackageManager.ApplicationInfoFlags.of(0))
             } else {
                 @Suppress("DEPRECATION")
-                pm.getApplicationInfo(pkg, 0)
+                pm.getApplicationInfo(lookupPkg, 0)
             }
-            pm.getApplicationLabel(appInfo).toString()
+        }.getOrNull() ?: return PackageDisplayInfo(label = null, packageName = pkg, icon = null)
+
+        val label = runCatching {
+            pm.getApplicationLabel(appInfo).toString().takeIf { it.isNotBlank() }
+        }.getOrNull()
+        val icon = runCatching {
+            val rawIcon = pm.getApplicationIcon(appInfo)
+            val sizePx = (36 * context.resources.displayMetrics.density).toInt().coerceAtLeast(1)
+            BitmapDrawable(context.resources, rawIcon.toBitmap(sizePx, sizePx))
         }.getOrNull()
 
-        return if (!label.isNullOrBlank()) {
-            context.getString(R.string.app_picker_summary_installed, label, pkg)
-        } else {
-            context.getString(R.string.app_picker_summary_not_installed, pkg)
-        }
+        return PackageDisplayInfo(label = label, packageName = pkg, icon = icon)
     }
+
+    fun formatPackageSummary(context: Context, display: PackageDisplayInfo): CharSequence {
+        if (display.packageName.isEmpty()) {
+            return context.getString(R.string.app_picker_not_set)
+        }
+        if (!display.label.isNullOrBlank()) {
+            return SpannableStringBuilder().apply {
+                append(display.label)
+                append("\n")
+                val pkgStart = length
+                append(display.packageName)
+                setSpan(RelativeSizeSpan(0.85f), pkgStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
+        return context.getString(R.string.app_picker_summary_not_installed, display.packageName)
+    }
+
+    fun formatPackageSummary(context: Context, packageName: String?): CharSequence =
+        formatPackageSummary(context, resolvePackageDisplay(context, packageName))
 
     fun show(
         context: Context,

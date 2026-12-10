@@ -45,6 +45,10 @@
     <string name="pref_export_diagnostic_log_summary">Export captured diagnostic log to file for analysis</string>
     <string name="pref_close_launcher_dashboard_title">Block AA Split Screen</string>
     <string name="pref_close_launcher_dashboard_summary">Hide Android Auto\'s split-screen / dashboard so the mirrored app uses the full screen</string>
+    <string name="pref_experimental_exclude_oem_category_title">[Experimental] Exclude OEM Category</string>
+    <string name="pref_experimental_exclude_oem_category_summary">Hide AADisplay from Android Auto\'s OEM category queries (restart Android Auto or reboot after changing)</string>
+    <string name="pref_experimental_allowlist_nav_package_title">[Experimental] Append to AA Navigation Allowlist</string>
+    <string name="pref_experimental_allowlist_nav_package_summary">Append AADisplay to Android Auto\'s navigation app allowlist (restart Android Auto or reboot after changing)</string>
     <string name="pref_force_right_angle_title">Force Right Angle</string>
     <string name="pref_force_right_angle_summary">Square off the projected screen corners (disable rounded corners)</string>
     <string name="pref_display_ime_policy_title">Keyboard (IME) Display</string>
@@ -78,4 +82,23 @@
     <string name="app_picker_not_set">Not set</string>
     <string name="app_picker_summary_installed">%1$s (%2$s)</string>
     <string name="app_picker_summary_not_installed">%1$s (not installed)</string>
+
+    <string name="pref_category_media_bar_title">Media Control Bar</string>
+    <string name="pref_media_bar_enabled_title">Show Media Control Bar</string>
+    <string name="pref_media_bar_enabled_summary">Dock a media player bar next to the mirrored screen</string>
+    <string name="pref_media_bar_position_title">Media Bar Position</string>
+    <string name="pref_media_bar_notification_access_title">Notification Access Permission</string>
+    <string name="pref_media_bar_notification_access_granted">Granted (ready to read media sessions)</string>
+    <string name="pref_media_bar_notification_access_denied">Not granted (tap to open Notification Access settings)</string>
+    <string name="toast_media_bar_need_notification_access">Please grant Notification Access for AADisplay-101 to display media info</string>
+    <string name="media_bar_no_media">No active media</string>
+    <string name="media_bar_need_permission">Grant Notification Access in Settings</string>
+
+    <string name="pref_category_car_gps_title">Car GPS / Location</string>
+    <string name="pref_car_gps_override_enabled_title">Override Location with Car GPS</string>
+    <string name="pref_car_gps_override_enabled_summary">Inject car head-unit GPS/compass/speed via Mock Location (falls back to phone GPS when unavailable)</string>
+    <string name="pref_gps_debug_bar_enabled_title">Show GPS Debug Bar</string>
+    <string name="pref_gps_debug_bar_enabled_summary">Display Car GPS and Phone GPS info along the screen edge</string>
+    <string name="pref_gps_debug_bar_position_title">GPS Debug Bar Position</string>
+    <string name="toast_car_gps_mock_location_hint">Set AADisplay-101 as Mock Location app in Developer Options to allow GPS override</string>
 </resources>

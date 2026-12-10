@@ -97,6 +97,20 @@
             app:iconSpaceReserved="false"/>
 
         <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="ExperimentalExcludeOemCategory"
+            app:title="@string/pref_experimental_exclude_oem_category_title"
+            app:summary="@string/pref_experimental_exclude_oem_category_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="ExperimentalAllowlistNavPackage"
+            app:title="@string/pref_experimental_allowlist_nav_package_title"
+            app:summary="@string/pref_experimental_allowlist_nav_package_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
             app:defaultValue="true"
             app:key="ForceRightAngle"
             app:title="@string/pref_force_right_angle_title"
@@ -118,6 +132,64 @@
             app:key="VoiceAssistShell"
             app:title="@string/pref_voice_assist_shell_title"
             app:summary="@string/pref_voice_assist_shell_summary"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:key="CategoryMediaBar"
+        app:title="@string/pref_category_media_bar_title"
+        app:iconSpaceReserved="false">
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="MediaBarEnabled"
+            app:title="@string/pref_media_bar_enabled_title"
+            app:summary="@string/pref_media_bar_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="MediaBarPosition"
+            app:defaultValue="bottom"
+            app:title="@string/pref_media_bar_position_title"
+            app:entries="@array/media_bar_position_keys"
+            app:entryValues="@array/media_bar_position_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="MediaBarNotificationAccess"
+            app:title="@string/pref_media_bar_notification_access_title"
+            app:iconSpaceReserved="false"/>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        app:key="CategoryCarGps"
+        app:title="@string/pref_category_car_gps_title"
+        app:iconSpaceReserved="false">
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="CarGpsOverrideEnabled"
+            app:title="@string/pref_car_gps_override_enabled_title"
+            app:summary="@string/pref_car_gps_override_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="GpsDebugBarEnabled"
+            app:title="@string/pref_gps_debug_bar_enabled_title"
+            app:summary="@string/pref_gps_debug_bar_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="GpsDebugBarPosition"
+            app:defaultValue="top"
+            app:title="@string/pref_gps_debug_bar_position_title"
+            app:entries="@array/media_bar_position_keys"
+            app:entryValues="@array/media_bar_position_values"
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 

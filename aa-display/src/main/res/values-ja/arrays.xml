@@ -3,4 +3,11 @@
         <item>仮想ディスプレイ</item>
         <item>端末のメイン画面</item>
     </string-array>
+
+    <string-array name="media_bar_position_keys">
+        <item>下</item>
+        <item>上</item>
+        <item>左</item>
+        <item>右</item>
+    </string-array>
 </resources>

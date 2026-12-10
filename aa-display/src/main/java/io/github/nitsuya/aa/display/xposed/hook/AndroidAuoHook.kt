@@ -10,6 +10,7 @@ import io.github.nitsuya.aa.display.xposed.XposedRuntimeContext
 import io.github.nitsuya.aa.display.xposed.hook.aa.AaBasicsHook
 import io.github.nitsuya.aa.display.xposed.hook.aa.AaBtnEventHook
 import io.github.nitsuya.aa.display.xposed.hook.aa.AaDpiHook
+import io.github.nitsuya.aa.display.xposed.hook.aa.AaNavAllowlistHook
 import io.github.nitsuya.aa.display.xposed.hook.aa.AaPropsHook
 import io.github.nitsuya.aa.display.xposed.hook.aa.AaSignatureHook
 import io.github.nitsuya.aa.display.xposed.hook.aa.AaUiHook
@@ -34,7 +35,7 @@ object AndroidAuoHook : BaseHook() {
     override val tagName: String = "AAD_AndroidAuoHook"
     override fun init(ctx: XposedRuntimeContext) {
         val processName = ctx.processName
-        val hooks = listOf(AaBasicsHook, AaSignatureHook, AaDpiHook, AaBtnEventHook, AaUiHook, AaPropsHook).filter { i -> i.isSupportProcess(processName) }
+        val hooks = listOf(AaBasicsHook, AaSignatureHook, AaDpiHook, AaBtnEventHook, AaUiHook, AaPropsHook, AaNavAllowlistHook).filter { i -> i.isSupportProcess(processName) }
         if(hooks.isEmpty()) return
 
         val configProvider = RemoteConfigProvider(ctx, AADisplayConfig.ConfigName, tagName)

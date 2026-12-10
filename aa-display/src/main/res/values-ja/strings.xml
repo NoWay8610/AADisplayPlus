@@ -45,6 +45,10 @@
     <string name="pref_export_diagnostic_log_summary">解析用に記録した診断ログをファイルへ出力します</string>
     <string name="pref_close_launcher_dashboard_title">AA 分割画面を無効化</string>
     <string name="pref_close_launcher_dashboard_summary">Android Auto の分割画面／ダッシュボードを非表示にし、ミラー表示を全画面にします</string>
+    <string name="pref_experimental_exclude_oem_category_title">【実験】OEM カテゴリを除外</string>
+    <string name="pref_experimental_exclude_oem_category_summary">Android Auto からの OEM カテゴリ参照時に AADisplay を除外します（変更後は AA 再起動または端末再起動が必要）</string>
+    <string name="pref_experimental_allowlist_nav_package_title">【実験】AA ナビホワイトリストへ追記</string>
+    <string name="pref_experimental_allowlist_nav_package_summary">Android Auto のナビアプリ許可リストへ AADisplay を自動追記します（変更後は AA 再起動または端末再起動が必要）</string>
     <string name="pref_force_right_angle_title">画面の角を直角にする</string>
     <string name="pref_force_right_angle_summary">投影画面の角丸を無効化して直角にします</string>
     <string name="pref_display_ime_policy_title">キーボード（IME）の表示先</string>
@@ -78,4 +82,23 @@
     <string name="app_picker_not_set">未設定</string>
     <string name="app_picker_summary_installed">%1$s (%2$s)</string>
     <string name="app_picker_summary_not_installed">%1$s（未インストール）</string>
+
+    <string name="pref_category_media_bar_title">メディアコントロールバー</string>
+    <string name="pref_media_bar_enabled_title">メディアコントロールバーを表示</string>
+    <string name="pref_media_bar_enabled_summary">ミラー画面の端に曲名とプレイヤー操作バーを常時表示します</string>
+    <string name="pref_media_bar_position_title">表示位置</string>
+    <string name="pref_media_bar_notification_access_title">通知へのアクセス権限</string>
+    <string name="pref_media_bar_notification_access_granted">許可済み（再生中の曲を取得できます）</string>
+    <string name="pref_media_bar_notification_access_denied">未許可（タップして通知へのアクセス設定を開きます）</string>
+    <string name="toast_media_bar_need_notification_access">曲名表示のため「通知へのアクセス」を許可してください</string>
+    <string name="media_bar_no_media">再生中のメディアなし</string>
+    <string name="media_bar_need_permission">設定から「通知へのアクセス」を許可してください</string>
+
+    <string name="pref_category_car_gps_title">車載 GPS / 位置情報</string>
+    <string name="pref_car_gps_override_enabled_title">車載 GPS で位置情報を上書き</string>
+    <string name="pref_car_gps_override_enabled_summary">車載器からの GPS・方位・車速で端末の位置情報を上書きします（途切れた場合は自動で自端末に戻ります）</string>
+    <string name="pref_gps_debug_bar_enabled_title">GPS デバッグバーを表示</string>
+    <string name="pref_gps_debug_bar_enabled_summary">車載器から取得した位置情報と自端末の位置情報を比較表示します</string>
+    <string name="pref_gps_debug_bar_position_title">GPS デバッグバーの表示位置</string>
+    <string name="toast_car_gps_mock_location_hint">上書きするには開発者向けオプションの「仮の現在地情報アプリ」で AADisplay-101 を選択してください</string>
 </resources>

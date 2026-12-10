@@ -8,4 +8,18 @@
         <item>0</item>
         <item>1</item>
     </string-array>
+
+    <string-array name="media_bar_position_keys">
+        <item>Bottom</item>
+        <item>Top</item>
+        <item>Left</item>
+        <item>Right</item>
+    </string-array>
+
+    <string-array name="media_bar_position_values">
+        <item>bottom</item>
+        <item>top</item>
+        <item>left</item>
+        <item>right</item>
+    </string-array>
 </resources>

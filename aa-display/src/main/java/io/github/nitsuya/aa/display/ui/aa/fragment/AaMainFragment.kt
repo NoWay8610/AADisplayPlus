@@ -2,12 +2,16 @@ package io.github.nitsuya.aa.display.ui.aa.fragment
 
 import android.annotation.SuppressLint
 import android.content.*
+import android.content.res.ColorStateList
+import android.graphics.Color
 import android.graphics.SurfaceTexture
 import android.os.SystemClock
 import android.util.Log
 import android.support.car.Car
 import android.support.car.CarConnectionCallback
 import android.view.*
+import android.widget.ImageView
+import android.widget.LinearLayout
 import androidx.core.content.ContextCompat
 import androidx.core.view.InputDeviceCompat
 import com.google.android.gms.car.CarFirstPartyManager
@@ -17,8 +21,16 @@ import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.FragmentAaMainBinding
 import io.github.nitsuya.aa.display.ui.aa.AaDisplayActivityKt
+import io.github.nitsuya.aa.display.ui.aa.CarGpsBridge
+import io.github.nitsuya.aa.display.ui.aa.GpsDebugSnapshot
+import io.github.nitsuya.aa.display.ui.aa.GpsOverrideStatus
+import io.github.nitsuya.aa.display.ui.aa.MediaSessionBridge
+import io.github.nitsuya.aa.display.ui.aa.MediaUiState
 import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.CarGpsPolicy
+import io.github.nitsuya.aa.display.util.MediaBarPosition
+import java.util.Locale
 import io.github.nitsuya.aa.display.util.tryOrNull
 import io.github.nitsuya.aa.display.util.getGmsCarFirstPartyManager
 import io.github.nitsuya.aa.display.util.startCarAaDisplay
@@ -56,6 +68,12 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         private const val TAG = "AADisplay_AaMainFragment"
     }
     private lateinit var config: SharedPreferences
+    private var mediaSessionBridge: MediaSessionBridge? = null
+    private var lastMediaBarEnabled: Boolean? = null
+    private var lastMediaBarPosition: MediaBarPosition? = null
+    private var carGpsBridge: CarGpsBridge? = null
+    private var lastGpsDebugEnabled: Boolean? = null
+    private var lastGpsDebugPosition: MediaBarPosition? = null
 
     private var car:Car? = null
     private var carManager: CarFirstPartyManager? = null
@@ -64,9 +82,11 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             if(carManager == null) {
                 carManager = car.getGmsCarFirstPartyManager()
             }
+            carGpsBridge?.attachCar(car)
         }
         override fun onDisconnected(car: Car) {
             carManager = null
+            carGpsBridge?.detachCar()
         }
     }
 
@@ -159,6 +179,10 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
 
     override fun initViews() {
         config = this.requireContext().getSharedPreferences(AADisplayConfig.ConfigName, Context.MODE_PRIVATE)
+        setupMediaBar()
+        setupCarGpsBridge()
+        refreshMediaBarConfig()
+        refreshGpsConfig()
         baseBinding.tvDisplay.post  {
             // 仅这里建 adapter + 全套 setup（触摸/接收器/Car）。**不**预设 lastApplied，
             // 把 VD 尺寸的权威来源交给 surface 回调（syncVd）—— post() 采样可能过早/过时，
@@ -234,6 +258,8 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     override fun onResume() {
         super.onResume()
         isForeground = true
+        refreshMediaBarConfig()
+        refreshGpsConfig()
         Log.i(TAG, "AaMainFragment.onResume: displayId=$displayId")
     }
 
@@ -245,12 +271,324 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
 
     override fun onDestroy() {
         super.onDestroy()
+        mediaSessionBridge?.stop()
+        mediaSessionBridge = null
+        carGpsBridge?.stop()
+        carGpsBridge = null
         CoreApi.onDestroyDisplay()
         tryOrNull {
             this@AaMainFragment.requireContext().unregisterReceiver(broadcastReceiver)
         }
         car?.disconnect()
         car = null
+    }
+
+    private fun setupMediaBar() {
+        mediaSessionBridge = MediaSessionBridge(requireContext()) { state ->
+            renderMediaState(state)
+        }
+        baseBinding.btnMediaShuffle.setOnClickListener {
+            mediaSessionBridge?.toggleShuffle()
+        }
+        baseBinding.btnMediaPrev.setOnClickListener {
+            mediaSessionBridge?.skipToPrevious()
+        }
+        baseBinding.btnMediaPlayPause.setOnClickListener {
+            mediaSessionBridge?.togglePlayPause()
+        }
+        baseBinding.btnMediaNext.setOnClickListener {
+            mediaSessionBridge?.skipToNext()
+        }
+    }
+
+    private fun setupCarGpsBridge() {
+        carGpsBridge = CarGpsBridge(requireContext()) { snapshot ->
+            renderGpsSnapshot(snapshot)
+        }
+    }
+
+    private fun refreshMediaBarConfig() {
+        val enabled = AADisplayConfig.MediaBarEnabled.get(config)
+        val position = MediaBarPosition.fromConfig(AADisplayConfig.MediaBarPosition.get(config))
+        if (lastMediaBarEnabled != enabled || lastMediaBarPosition != position) {
+            lastMediaBarEnabled = enabled
+            lastMediaBarPosition = position
+            applyMediaBarLayout(enabled, position)
+        }
+        if (enabled) {
+            mediaSessionBridge?.start()
+        } else {
+            mediaSessionBridge?.stop()
+        }
+    }
+
+    private fun refreshGpsConfig() {
+        val overrideEnabled = AADisplayConfig.CarGpsOverrideEnabled.get(config)
+        val debugEnabled = AADisplayConfig.GpsDebugBarEnabled.get(config)
+        val position = MediaBarPosition.fromConfig(AADisplayConfig.GpsDebugBarPosition.get(config))
+        if (lastGpsDebugEnabled != debugEnabled || lastGpsDebugPosition != position) {
+            lastGpsDebugEnabled = debugEnabled
+            lastGpsDebugPosition = position
+            applyGpsDebugBarLayout(debugEnabled, position)
+        }
+        carGpsBridge?.updateConfig(overrideEnabled = overrideEnabled, debugEnabled = debugEnabled)
+    }
+
+    private fun dockContainerFor(position: MediaBarPosition): LinearLayout {
+        return when (position) {
+            MediaBarPosition.TOP -> baseBinding.dockTop
+            MediaBarPosition.BOTTOM -> baseBinding.dockBottom
+            MediaBarPosition.LEFT -> baseBinding.dockLeft
+            MediaBarPosition.RIGHT -> baseBinding.dockRight
+        }
+    }
+
+    private fun moveToDock(view: View, targetDock: LinearLayout) {
+        val currentParent = view.parent as? ViewGroup
+        if (currentParent != targetDock) {
+            currentParent?.removeView(view)
+            targetDock.addView(view)
+        }
+    }
+
+    private fun applyMediaBarLayout(enabled: Boolean, position: MediaBarPosition) {
+        val bar = baseBinding.mediaBar
+        val art = baseBinding.ivMediaArt
+        val textBox = baseBinding.mediaTextContainer
+        val controls = baseBinding.mediaControlsContainer
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        if (!enabled) {
+            bar.visibility = View.GONE
+            return
+        }
+
+        moveToDock(bar, dockContainerFor(position))
+
+        if (position.isHorizontalBar) {
+            bar.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(60),
+            )
+            bar.orientation = LinearLayout.HORIZONTAL
+            bar.gravity = Gravity.CENTER_VERTICAL
+            bar.setPadding(dp(12), dp(6), dp(12), dp(6))
+
+            art.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            textBox.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(10)
+                marginEnd = dp(8)
+            }
+            baseBinding.tvMediaTitle.gravity = Gravity.START
+            baseBinding.tvMediaArtist.gravity = Gravity.START
+            controls.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        } else {
+            bar.layoutParams = LinearLayout.LayoutParams(
+                dp(188),
+                LinearLayout.LayoutParams.MATCH_PARENT,
+            )
+            bar.orientation = LinearLayout.VERTICAL
+            bar.gravity = Gravity.CENTER_HORIZONTAL or Gravity.CENTER_VERTICAL
+            bar.setPadding(dp(10), dp(12), dp(10), dp(12))
+
+            art.layoutParams = LinearLayout.LayoutParams(dp(72), dp(72))
+            textBox.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = dp(10)
+                bottomMargin = dp(10)
+            }
+            baseBinding.tvMediaTitle.gravity = Gravity.CENTER_HORIZONTAL
+            baseBinding.tvMediaArtist.gravity = Gravity.CENTER_HORIZONTAL
+            controls.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+        }
+
+        bar.visibility = View.VISIBLE
+        baseBinding.tvMediaTitle.isSelected = true
+    }
+
+    private fun applyGpsDebugBarLayout(enabled: Boolean, position: MediaBarPosition) {
+        val bar = baseBinding.gpsDebugBar
+        val density = resources.displayMetrics.density
+        fun dp(value: Int): Int = (value * density).toInt()
+
+        if (!enabled) {
+            bar.visibility = View.GONE
+            return
+        }
+
+        moveToDock(bar, dockContainerFor(position))
+        if (position.isHorizontalBar) {
+            bar.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            bar.setPadding(dp(10), dp(4), dp(10), dp(4))
+        } else {
+            bar.layoutParams = LinearLayout.LayoutParams(
+                dp(210),
+                LinearLayout.LayoutParams.MATCH_PARENT,
+            )
+            bar.setPadding(dp(8), dp(10), dp(8), dp(10))
+        }
+        bar.visibility = View.VISIBLE
+    }
+
+    private fun renderGpsSnapshot(snapshot: GpsDebugSnapshot) {
+        if (lastGpsDebugEnabled != true) return
+        val statusText = when (snapshot.overrideStatus) {
+            GpsOverrideStatus.OFF -> "OFF"
+            GpsOverrideStatus.WAITING -> "WAIT"
+            GpsOverrideStatus.ACTIVE -> "ACTIVE"
+            GpsOverrideStatus.NO_PERMISSION -> "NO_MOCK_PERM"
+        }
+        val sensorsText = if (snapshot.supportedSensors.isEmpty()) {
+            "none"
+        } else {
+            snapshot.supportedSensors.joinToString(",")
+        }
+        val sideMode = lastGpsDebugPosition?.isHorizontalBar == false
+        baseBinding.tvGpsHeader.text = if (sideMode) {
+            "OVR:$statusText\nSENS:$sensorsText"
+        } else {
+            "OVR:$statusText  CAR_CONN:${if (snapshot.carConnected) "Y" else "N"}  SENS:$sensorsText"
+        }
+
+        val carLoc = snapshot.carLocation
+        val carBearing = CarGpsPolicy.effectiveBearing(
+            locationBearing = carLoc?.takeIf { it.hasBearing() }?.bearing,
+            hasLocationBearing = carLoc?.hasBearing() == true,
+            compassBearing = snapshot.compassBearing,
+        )
+        val carSpeed = CarGpsPolicy.effectiveSpeedMps(
+            locationSpeed = carLoc?.takeIf { it.hasSpeed() }?.speed,
+            hasLocationSpeed = carLoc?.hasSpeed() == true,
+            carSpeedMps = snapshot.carSpeedMps,
+        )
+        val ageText = snapshot.carUpdateElapsedMs?.let { updated ->
+            "${((snapshot.nowElapsedMs - updated).coerceAtLeast(0L) / 1000L)}s"
+        } ?: "-"
+        val carBearingStr = carBearing?.let { String.format(Locale.US, "%.0f°", it) }
+            ?: snapshot.compassBearing?.let { String.format(Locale.US, "C:%.0f°", it) }
+            ?: "-"
+        val carSpeedStr = carSpeed?.let { String.format(Locale.US, "%.1fkm/h", CarGpsPolicy.mpsToKmh(it)) } ?: "-"
+
+        baseBinding.tvGpsCar.text = if (carLoc != null) {
+            val accStr = if (carLoc.hasAccuracy()) String.format(Locale.US, "%.0fm", carLoc.accuracy) else "-"
+            if (sideMode) {
+                String.format(
+                    Locale.US,
+                    "CAR (%s)\n%.6f\n%.6f\nhdg:%s spd:%s\nacc:%s",
+                    ageText, carLoc.latitude, carLoc.longitude, carBearingStr, carSpeedStr, accStr
+                )
+            } else {
+                String.format(
+                    Locale.US,
+                    "CAR: %.6f,%.6f hdg:%s spd:%s acc:%s (%s)",
+                    carLoc.latitude, carLoc.longitude, carBearingStr, carSpeedStr, accStr, ageText
+                )
+            }
+        } else {
+            if (sideMode) {
+                "CAR: no data\nhdg:$carBearingStr\nspd:$carSpeedStr"
+            } else {
+                "CAR: no data (hdg:$carBearingStr spd:$carSpeedStr)"
+            }
+        }
+
+        val devLoc = snapshot.deviceLocation
+        baseBinding.tvGpsDevice.text = when {
+            !snapshot.hasDeviceLocationPermission -> "DEV: no location perm"
+            devLoc == null -> "DEV: waiting..."
+            else -> {
+                val hdg = if (devLoc.hasBearing()) String.format(Locale.US, "%.0f°", devLoc.bearing) else "-"
+                val spd = if (devLoc.hasSpeed()) String.format(Locale.US, "%.1fkm/h", CarGpsPolicy.mpsToKmh(devLoc.speed)) else "-"
+                val acc = if (devLoc.hasAccuracy()) String.format(Locale.US, "%.0fm", devLoc.accuracy) else "-"
+                val src = if (snapshot.deviceIsMock) "MOCK" else (devLoc.provider ?: "dev")
+                if (sideMode) {
+                    String.format(
+                        Locale.US,
+                        "DEV [%s]\n%.6f\n%.6f\nhdg:%s spd:%s\nacc:%s",
+                        src, devLoc.latitude, devLoc.longitude, hdg, spd, acc
+                    )
+                } else {
+                    String.format(
+                        Locale.US,
+                        "DEV: %.6f,%.6f hdg:%s spd:%s acc:%s [%s]",
+                        devLoc.latitude, devLoc.longitude, hdg, spd, acc, src
+                    )
+                }
+            }
+        }
+    }
+
+    private fun renderMediaState(state: MediaUiState) {
+        val art = baseBinding.ivMediaArt
+        if (state.artwork != null) {
+            art.setPadding(0, 0, 0, 0)
+            art.scaleType = ImageView.ScaleType.CENTER_CROP
+            art.setImageBitmap(state.artwork)
+        } else {
+            val pad = (6 * resources.displayMetrics.density).toInt()
+            art.setPadding(pad, pad, pad, pad)
+            art.scaleType = ImageView.ScaleType.CENTER_INSIDE
+            art.setImageResource(R.drawable.ic_media_music_note_24)
+        }
+
+        when {
+            !state.hasPermission -> {
+                baseBinding.tvMediaTitle.setText(R.string.media_bar_need_permission)
+                baseBinding.tvMediaArtist.text = ""
+                baseBinding.tvMediaArtist.visibility = View.GONE
+            }
+            !state.hasSession -> {
+                baseBinding.tvMediaTitle.setText(R.string.media_bar_no_media)
+                baseBinding.tvMediaArtist.text = ""
+                baseBinding.tvMediaArtist.visibility = View.GONE
+            }
+            else -> {
+                baseBinding.tvMediaTitle.text = state.title ?: getString(R.string.media_bar_no_media)
+                if (!state.artist.isNullOrBlank()) {
+                    baseBinding.tvMediaArtist.text = state.artist
+                    baseBinding.tvMediaArtist.visibility = View.VISIBLE
+                } else {
+                    baseBinding.tvMediaArtist.text = ""
+                    baseBinding.tvMediaArtist.visibility = View.GONE
+                }
+            }
+        }
+        baseBinding.tvMediaTitle.isSelected = true
+
+        baseBinding.btnMediaPlayPause.setImageResource(
+            if (state.isPlaying) R.drawable.ic_media_pause_24 else R.drawable.ic_media_play_24
+        )
+        baseBinding.btnMediaPlayPause.isEnabled = state.hasSession
+        baseBinding.btnMediaPlayPause.alpha = if (state.hasSession) 1.0f else 0.35f
+
+        val prevEnabled = state.hasSession && state.canSkipPrevious
+        baseBinding.btnMediaPrev.isEnabled = prevEnabled
+        baseBinding.btnMediaPrev.alpha = if (prevEnabled) 1.0f else 0.35f
+
+        val nextEnabled = state.hasSession && state.canSkipNext
+        baseBinding.btnMediaNext.isEnabled = nextEnabled
+        baseBinding.btnMediaNext.alpha = if (nextEnabled) 1.0f else 0.35f
+
+        val shuffleSupported = state.hasSession && state.shuffleSupported
+        baseBinding.btnMediaShuffle.isEnabled = shuffleSupported
+        baseBinding.btnMediaShuffle.alpha = when {
+            !shuffleSupported -> 0.2f
+            state.shuffleEnabled -> 1.0f
+            else -> 0.4f
+        }
+        baseBinding.btnMediaShuffle.imageTintList = ColorStateList.valueOf(Color.WHITE)
     }
 
     // VD 尺寸单一权威源 = surface 回调（覆盖 Available 重建 + SizeChanged 两条路径）。

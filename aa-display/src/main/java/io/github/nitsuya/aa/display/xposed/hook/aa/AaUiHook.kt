@@ -24,14 +24,16 @@ import io.github.nitsuya.aa.display.xposed.getIdByName
 import io.github.nitsuya.aa.display.xposed.getObjectOrNull
 import io.github.nitsuya.aa.display.xposed.hook.AaHook
 import io.github.nitsuya.aa.display.xposed.log
-import io.github.nitsuya.aa.display.xposed.staticMethod
 import io.github.nitsuya.template.bases.runMain
 import io.github.qauxv.ui.CommonContextWrapper
 import kotlinx.coroutines.delay
 import org.luckypray.dexkit.DexKitBridge
+import org.luckypray.dexkit.query.FindMethod
 import org.luckypray.dexkit.query.enums.StringMatchType
+import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
+import java.util.concurrent.atomic.AtomicInteger
 
 object AaUiHook: AaHook() {
     override val tagName: String = "AAD_AaUiHook"
@@ -40,7 +42,33 @@ object AaUiHook: AaHook() {
     private lateinit var targetContext: Context
 
     private var layoutInfoConstructor: Constructor<*>? = null
-    private var startMethod: Method? = null
+    private var autoOpenLauncher: AutoOpenLauncher? = null
+    private val autoOpenGeneration = AtomicInteger(0)
+
+    private sealed interface AutoOpenLauncher {
+        val description: String
+        fun launch(intent: Intent)
+
+        class StaticMethod(private val method: Method) : AutoOpenLauncher {
+            override val description: String = "CarSystemUiControllerService.${method.name}"
+            override fun launch(intent: Intent) {
+                method.invoke(null, intent)
+            }
+        }
+
+        class ProjectionContextMethod(
+            className: String,
+            private val singletonGetter: Method,
+            private val startMethod: Method,
+        ) : AutoOpenLauncher {
+            override val description: String = "$className.${singletonGetter.name}().${startMethod.name}"
+            override fun launch(intent: Intent) {
+                val instance = singletonGetter.invoke(null)
+                    ?: throw IllegalStateException("ProjectionContext singleton returned null")
+                startMethod.invoke(instance, intent)
+            }
+        }
+    }
 
     private var resLayoutLeftResourceId: Int = 0
     private var resLayoutRightResourceId: Int = 0
@@ -136,12 +164,7 @@ object AaUiHook: AaHook() {
             log(tagName, "AaUiHook: resolveLayoutInfoConstructor failed for ${classes[0].name}", e)
         }.getOrNull()
 
-        try{
-            startMethod = ctx.loadClass("com.google.android.projection.gearhead.service.CarSystemUiControllerService")
-                .staticMethod("a", null, Intent::class.java)
-        } catch (e: Throwable){
-            log(tagName,  "AaUiHook: not found CarSystemUiControllerService.a static method", e)
-        }
+        autoOpenLauncher = resolveAutoOpenLauncher(bridge, ctx)
 
         resLayoutFacetBarIds.clear()
         for (fbn in arrayOf("gh_coolwalk_vertical_facet_bar", "gh_coolwalk_facet_bar", "gh_coolwalk_facet_bar_rhd")) {
@@ -189,7 +212,7 @@ object AaUiHook: AaHook() {
         targetContext = ctx.appContext ?: targetContext
         log(tagName,  "AaUiHook: ~~~~~~~~~~~~~~~~~~~~~~~~~~~")
         hookBaseClick()
-        hookLayout()
+        hookLayout(config)
         hookFacetBar(config)
         hookRadius(config)
     }
@@ -253,18 +276,42 @@ object AaUiHook: AaHook() {
     @Volatile private var loggedEnumDecision = false
     @Volatile private var loggedSkipDecision = false
     @Volatile private var loggedPortraitDecision = false
+    @Volatile private var loggedNativeDecision = false
 
-    private fun hookLayout() {
+    private fun hookLayout(config: SharedPreferences) {
         val ctor = layoutInfoConstructor
         if (ctor == null) {
             log(tagName, "AaUiHook: layoutInfoConstructor unresolved, skip hookLayout")
             return
         }
+        val closeLauncherDashboard = AADisplayConfig.CloseLauncherDashboard.get(config)
         runtimeCtx.hookAfter(ctor) { param -> log(tagName, param.thisObject.toString()) }
         runtimeCtx.hookBefore(ctor) { param ->
             try {
                 if (param.args.size < 5) return@hookBefore
                 val layoutTypeArg = param.args[3]
+
+                if (!closeLauncherDashboard) {
+                    if (layoutTypeArg is Int && layoutTypeArg in setOf(8, 9, 10)) {
+                        return@hookBefore
+                    }
+                    if (layoutTypeArg is Enum<*> && shouldKeepLayoutTypeByName(layoutTypeArg.name)) {
+                        return@hookBefore
+                    }
+                    if (param.args.size > 5 && param.args[5] is Boolean) {
+                        bottomBarMode = !(param.args[5] as Boolean)
+                    }
+                    if (!loggedNativeDecision) {
+                        loggedNativeDecision = true
+                        log(
+                            tagName,
+                            "AaUiHook: layout keep(native, CloseLauncherDashboard=false) " +
+                                "layoutType=$layoutTypeArg hasVerticalRail=${param.args.getOrNull(5)} " +
+                                "bottomBarMode=$bottomBarMode"
+                        )
+                    }
+                    return@hookBefore
+                }
 
                 when (layoutTypeArg) {
                     // 16.1 及更早：layoutType 是 int，3=左舵竖排栏 4=右舵竖排栏，8/9/10=cluster/auxiliary 跳过
@@ -448,20 +495,8 @@ object AaUiHook: AaHook() {
             // 不强设 aaFacetBar 宽度：让它 match_parent 填满 AA legacy facet slot（窄黑 rail），
             // 图标按 ConstraintSet 在窄 slot 内正常排布（与升级前 16.1 一致）。R4 曾用主屏
             // 密度算的 px 强设宽度，与投屏 display 密度不符，把图标布局撑坏，已移除。
-            if(autoOpen){
-                aaFacetBar.post {
-                    runMain {
-                        delay(1000)
-                        try{
-                            startMethod?.invoke(null, Intent().apply {
-                                component = ComponentName(BuildConfig.APPLICATION_ID, AaActivityService::class.java.name)
-                                putExtra("android.intent.extra.PACKAGE_NAME", BuildConfig.APPLICATION_ID)
-                            })
-                        } catch (e: Throwable) {
-                            log(tagName, "CarSystemUiControllerService.a start app error", e)
-                        }
-                    }
-                }
+            if (autoOpen) {
+                scheduleAutoOpen(aaFacetBar)
             }
             val createBtn: (resId: Int, block: View.() -> Unit) -> Int = { resId, block ->
                 val btn = ImageView(ctx).apply {
@@ -673,6 +708,107 @@ object AaUiHook: AaHook() {
             }
         } catch (e: Throwable) {
             log(tagName, "ProjectionWindowDecorationParams", e)
+        }
+    }
+
+    private fun resolveAutoOpenLauncher(bridge: DexKitBridge, ctx: XposedRuntimeContext): AutoOpenLauncher? {
+        try {
+            val serviceClass = ctx.loadClass("com.google.android.projection.gearhead.service.CarSystemUiControllerService")
+            val selection = AutoOpenMethodResolver.select(serviceClass.declaredMethods.asIterable())
+            if (selection.method != null) {
+                log(tagName, "AaUiHook: resolved autoOpen startMethod=${selection.method.name} (${selection.reason}), candidates=${selection.candidates}")
+                return AutoOpenLauncher.StaticMethod(selection.method)
+            }
+            log(tagName, "AaUiHook: autoOpen startMethod unresolved (${selection.reason}), intentCandidates=${selection.candidates}")
+        } catch (e: Throwable) {
+            log(tagName, "AaUiHook: CarSystemUiControllerService unavailable for autoOpen, trying ProjectionContext fallback", e)
+        }
+
+        return runCatching {
+            val projectionClasses = bridge.findClass {
+                matcher {
+                    usingStrings {
+                        add("GH.ProjectionContext", StringMatchType.Equals, false)
+                        add("startCarActivity(intent:%s, activityOptions:%s)", StringMatchType.Equals, false)
+                    }
+                }
+            }
+            if (projectionClasses.size != 1) {
+                log(tagName, "AaUiHook: autoOpen ProjectionContext class count=${projectionClasses.size}, skip")
+                return@runCatching null
+            }
+
+            val projectionClassData = projectionClasses[0]
+            val lifetimeMatcher = MethodMatcher().apply {
+                returnType = "void"
+                paramTypes("android.content.Intent")
+                usingStrings {
+                    add("Attempting to start %s out of lifetime. Doing nothing", StringMatchType.Equals, false)
+                }
+            }
+            val preferredStartName = projectionClassData.methods
+                .findMethod(FindMethod().matcher(lifetimeMatcher))
+                .singleOrNull()
+                ?.methodName
+
+            val projectionClass = ctx.loadClass(projectionClassData.name)
+            val selection = AutoOpenMethodResolver.selectProjectionContext(
+                projectionContextClass = projectionClass,
+                preferredStartMethodName = preferredStartName,
+            )
+            if (selection.singletonGetter != null && selection.startMethod != null) {
+                log(
+                    tagName,
+                    "AaUiHook: resolved autoOpen ProjectionContext=${projectionClassData.name} " +
+                        "${selection.singletonGetter.name}().${selection.startMethod.name} (${selection.reason}), " +
+                        "singletons=${selection.singletonCandidates}, starts=${selection.startCandidates}"
+                )
+                AutoOpenLauncher.ProjectionContextMethod(
+                    className = projectionClassData.name,
+                    singletonGetter = selection.singletonGetter,
+                    startMethod = selection.startMethod,
+                )
+            } else {
+                log(
+                    tagName,
+                    "AaUiHook: autoOpen ProjectionContext=${projectionClassData.name} unresolved (${selection.reason}), " +
+                        "preferred=$preferredStartName, singletons=${selection.singletonCandidates}, starts=${selection.startCandidates}"
+                )
+                null
+            }
+        }.onFailure { e ->
+            log(tagName, "AaUiHook: ProjectionContext fallback failed for autoOpen", e)
+        }.getOrNull()
+    }
+
+    private fun scheduleAutoOpen(anchorView: View) {
+        val launcher = autoOpenLauncher
+        if (launcher == null) {
+            log(tagName, "AaUiHook: autoOpen skipped (launcher unresolved)")
+            return
+        }
+        val generation = autoOpenGeneration.incrementAndGet()
+        val retryDelaysMs = longArrayOf(1000L, 2000L)
+        anchorView.post {
+            runMain {
+                retryDelaysMs.forEachIndexed { index, waitMs ->
+                    delay(waitMs)
+                    if (autoOpenGeneration.get() != generation) {
+                        return@runMain
+                    }
+                    val attempt = index + 1
+                    try {
+                        val intent = Intent().apply {
+                            component = ComponentName(BuildConfig.APPLICATION_ID, AaActivityService::class.java.name)
+                            putExtra("android.intent.extra.PACKAGE_NAME", BuildConfig.APPLICATION_ID)
+                        }
+                        launcher.launch(intent)
+                        log(tagName, "AaUiHook: autoOpen invoked ${launcher.description} (attempt=$attempt/${retryDelaysMs.size})")
+                    } catch (e: Throwable) {
+                        log(tagName, "AaUiHook: autoOpen invoke ${launcher.description} failed (attempt=$attempt/${retryDelaysMs.size})", e)
+                    }
+                }
+            }
         }
     }
 

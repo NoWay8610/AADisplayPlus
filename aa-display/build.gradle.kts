@@ -1,8 +1,22 @@
+import java.util.Properties
 import java.util.zip.ZipFile
 
-// Release CI supplies calendar versions; local builds keep development defaults.
-val confVersionName = providers.environmentVariable("AADISPLAY_VERSION_NAME").orElse("1.0.0-dev").get()
-val confVersionCode = providers.environmentVariable("AADISPLAY_VERSION_CODE").orElse("1").get().toInt()
+// Release CI supplies calendar versions; local builds auto-increment via local-version.properties.
+val envVersionName = providers.environmentVariable("AADISPLAY_VERSION_NAME").orNull
+val envVersionCode = providers.environmentVariable("AADISPLAY_VERSION_CODE").orNull
+val localVersionFile = file("local-version.properties")
+val localVersionProps = Properties().apply {
+    if (localVersionFile.isFile) {
+        localVersionFile.inputStream().use { load(it) }
+    }
+}
+val localMajor = localVersionProps.getProperty("versionMajor")?.toIntOrNull() ?: 1
+val localMinor = localVersionProps.getProperty("versionMinor")?.toIntOrNull() ?: 0
+val localPatch = localVersionProps.getProperty("versionPatch")?.toIntOrNull() ?: 5
+val localCode = localVersionProps.getProperty("versionCode")?.toIntOrNull() ?: 5
+val isLocalVersionManaged = envVersionName.isNullOrBlank() && envVersionCode.isNullOrBlank()
+val confVersionName = envVersionName?.takeIf { it.isNotBlank() } ?: "$localMajor.$localMinor.$localPatch"
+val confVersionCode = envVersionCode?.takeIf { it.isNotBlank() }?.toInt() ?: localCode
 require(confVersionName.isNotBlank()) { "AADISPLAY_VERSION_NAME must not be blank" }
 require(confVersionCode in 1..2_100_000_000) { "AADISPLAY_VERSION_CODE is outside the supported Android range" }
 
@@ -150,6 +164,22 @@ tasks.register("verifyReleaseXposedMetadata") {
 afterEvaluate {
     tasks.named("assembleDebug").configure {
         finalizedBy("verifyDebugXposedMetadata")
+    }
+    if (isLocalVersionManaged) {
+        tasks.matching { it.name == "assembleDebug" || it.name == "assembleRelease" }.configureEach {
+            doLast {
+                val nextProps = Properties().apply {
+                    setProperty("versionMajor", localMajor.toString())
+                    setProperty("versionMinor", localMinor.toString())
+                    setProperty("versionPatch", (localPatch + 1).toString())
+                    setProperty("versionCode", (localCode + 1).toString())
+                }
+                localVersionFile.outputStream().use {
+                    nextProps.store(it, "Auto-incremented after successful local build")
+                }
+                println("Bumped local version to $localMajor.$localMinor.${localPatch + 1} (code=${localCode + 1}) for next build")
+            }
+        }
     }
 }
 
