@@ -146,6 +146,10 @@ object CoreManager : ICoreManager, DeathRecipient {
         runCatching { getService()?.clearCarLocation() }
     }
 
+    override fun setDisplayImePolicy(imePolicy: Int): Boolean {
+        return runCatching { getService()?.setDisplayImePolicy(imePolicy) ?: false }.getOrDefault(false)
+    }
+
     private fun getService(): ICoreManager? {
         if (service != null) return service
         val pm = ServiceManager.getService("package")

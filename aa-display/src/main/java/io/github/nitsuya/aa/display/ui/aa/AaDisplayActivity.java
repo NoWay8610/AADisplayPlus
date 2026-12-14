@@ -38,6 +38,7 @@ public class AaDisplayActivity extends CarActivity {
         );
         this.getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
         this.getWindow().setFlags(WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED, WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED);
+        AaDisplayActivityKt.INSTANCE.setCurrentWindow(this.getWindow());
         AaDisplayActivityKt.INSTANCE.showMain(getSupportFragmentManager());
     }
 
@@ -84,6 +85,7 @@ public class AaDisplayActivity extends CarActivity {
 
     @Override
     public void onDestroy() {
+        AaDisplayActivityKt.INSTANCE.setCurrentWindow(null);
         super.onDestroy();
     }
 

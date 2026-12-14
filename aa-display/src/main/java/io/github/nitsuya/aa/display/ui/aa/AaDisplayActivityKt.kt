@@ -1,5 +1,6 @@
 package io.github.nitsuya.aa.display.ui.aa
 
+import android.view.Window
 import androidx.fragment.app.FragmentManager
 import androidx.fragment.app.add
 import androidx.fragment.app.commit
@@ -7,8 +8,18 @@ import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.ui.aa.fragment.AaMainFragment
 import io.github.nitsuya.aa.display.ui.aa.fragment.AaRecentTaskFragment
+import java.lang.ref.WeakReference
 
 object AaDisplayActivityKt {
+
+    @Volatile
+    private var currentWindowRef: WeakReference<Window>? = null
+
+    fun setCurrentWindow(window: Window?) {
+        currentWindowRef = window?.let { WeakReference(it) }
+    }
+
+    fun currentWindow(): Window? = currentWindowRef?.get()
 
     fun pressKey(action: Int){
         CoreApi.pressKey(action)

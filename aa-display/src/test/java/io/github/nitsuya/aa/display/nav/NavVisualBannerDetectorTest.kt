@@ -1,0 +1,560 @@
+package io.github.nitsuya.aa.display.nav
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class NavVisualBannerDetectorTest {
+
+    private val mapBgColor = 0xFF1F2B40.toInt()
+    private val guidanceBlue = 0xFF1952B8.toInt()
+    private val pureWhite = 0xFFFFFFFF.toInt()
+    private val lavenderLabel = 0xFF6987D7.toInt()
+    private val cyanRoute = 0xFF00D0FF.toInt()
+
+    private fun fillRect(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+        color: Int,
+    ) {
+        val x0 = left.coerceIn(0, w)
+        val x1 = right.coerceIn(0, w)
+        val y0 = top.coerceIn(0, h)
+        val y1 = bottom.coerceIn(0, h)
+        for (y in y0 until y1) {
+            val row = y * w
+            for (x in x0 until x1) {
+                pixels[row + x] = color
+            }
+        }
+    }
+
+    private fun drawSyntheticBanner(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        left: Int,
+        top: Int,
+        right: Int,
+        bottom: Int,
+    ) {
+        fillRect(pixels, w, h, left, top, right, bottom, guidanceBlue)
+        val bh = bottom - top
+        val bw = right - left
+        // Arrow block on left (~12% area)
+        fillRect(
+            pixels, w, h,
+            left + (bh * 0.25f).toInt(),
+            top + (bh * 0.20f).toInt(),
+            left + (bh * 0.55f).toInt(),
+            bottom - (bh * 0.20f).toInt(),
+            pureWhite,
+        )
+        // Text bar on right
+        fillRect(
+            pixels, w, h,
+            left + (bh * 1.1f).toInt(),
+            top + (bh * 0.30f).toInt(),
+            right - (bw * 0.12f).toInt(),
+            top + (bh * 0.65f).toInt(),
+            pureWhite,
+        )
+    }
+
+    @Test
+    fun `detectBlueBanner finds expanded banner across resolutions without fixed coords`() {
+        for ((w, h) in listOf(320 to 180, 240 to 135, 180 to 320)) {
+            val pixels = IntArray(w * h) { mapBgColor }
+            val bLeft = 0
+            val bTop = (h * 0.63f).toInt()
+            val bRight = (w * 0.24f).toInt()
+            val bBottom = (h * 0.72f).toInt()
+            drawSyntheticBanner(pixels, w, h, bLeft, bTop, bRight, bBottom)
+
+            val detected = NavVisualBannerDetector.detectBlueBanner(pixels, w, h)
+            assertNotNull("Expected banner for ${w}x${h}", detected)
+            detected!!
+            assertTrue(detected.bounds.left <= 0.02f)
+            assertTrue(kotlin.math.abs(detected.bounds.top - 0.63f) < 0.03f)
+            assertTrue(kotlin.math.abs(detected.bounds.right - 0.24f) < 0.03f)
+
+            val regions = NavVisualBannerDetector.splitBannerRegions(detected, w, h)
+            assertTrue(regions.arrowRect.right > regions.arrowRect.left)
+            assertEquals(regions.arrowRect.right, regions.textRect.left, 0.001f)
+            assertTrue(regions.textRect.right > regions.textRect.left)
+        }
+    }
+
+    @Test
+    fun `detectBlueBanner finds collapsed top-left banner`() {
+        val w = 320
+        val h = 180
+        val pixels = IntArray(w * h) { mapBgColor }
+        drawSyntheticBanner(pixels, w, h, 2, 16, 74, 34)
+
+        val detected = NavVisualBannerDetector.detectBlueBanner(pixels, w, h)
+        assertNotNull(detected)
+        detected!!
+        assertTrue(detected.bounds.top < 0.12f)
+        assertTrue(detected.bounds.right < 0.26f)
+    }
+
+    @Test
+    fun `detectBlueBanner ignores lavender road labels, solid lakes, and cyan route lines`() {
+        val w = 320
+        val h = 180
+        val pixels = IntArray(w * h) { mapBgColor }
+        // Lavender label (must fail isGuidanceBlue)
+        fillRect(pixels, w, h, 140, 140, 220, 154, lavenderLabel)
+        // Solid blue rectangle without any white text/arrow (whiteRatio == 0)
+        fillRect(pixels, w, h, 250, 10, 310, 28, guidanceBlue)
+        // Thin vertical cyan route line
+        fillRect(pixels, w, h, 180, 0, 184, 180, cyanRoute)
+
+        val detected = NavVisualBannerDetector.detectBlueBanner(pixels, w, h)
+        assertNull(detected)
+    }
+
+    @Test
+    fun `detectBlueBanner accepts sparse roadless banner with distance and arrow only`() {
+        val w = 320
+        val h = 180
+        val pixels = IntArray(w * h) { mapBgColor }
+        // Wide banner 78x16 = 1248 px; white arrow + short distance = 16 px (~1.28% white ratio)
+        fillRect(pixels, w, h, 0, 112, 78, 128, guidanceBlue)
+        fillRect(pixels, w, h, 4, 118, 6, 122, pureWhite)
+        fillRect(pixels, w, h, 14, 118, 16, 122, pureWhite)
+
+        val detected = NavVisualBannerDetector.detectBlueBanner(pixels, w, h)
+        assertNotNull("Expected sparse roadless banner to be detected", detected)
+        detected!!
+        assertTrue(detected.whiteRatio in 0.008f..0.025f)
+
+        val snap = NavNotificationSnapshot(
+            packageName = "jp.co.toyotaconnected.tlbsapp",
+            appVersionCode = 490L,
+            appVersionName = "4.1.0",
+            notificationKey = "vis:jp.co.toyotaconnected.tlbsapp",
+            title = "7.6 km",
+            text = null,
+            subText = null,
+            bigText = "7.6 km",
+            isOngoing = true,
+            iconHash = "0011223344556677",
+            hasIcon = true,
+            postedAtMs = 1L,
+            visualTurnHint = NavTurnSpec(NavTurnType.TURN, NavTurnSide.LEFT),
+        )
+        val parsed = NavNotificationParser.parse(snap, null)!!
+        assertEquals(7600, parsed.distanceMeters)
+        assertEquals("", parsed.roadName)
+        assertEquals(NavTurnType.TURN, parsed.turnType)
+        assertEquals(NavTurnSide.LEFT, parsed.turnSide)
+    }
+
+    @Test
+    fun `analyzeArrow classifies straight, right, left, slight, and u-turn`() {
+        val w = 48
+        val h = 48
+
+        fun makeArrow(draw: (IntArray) -> Unit): IntArray {
+            val px = IntArray(w * h) { guidanceBlue }
+            draw(px)
+            return px
+        }
+
+        // Straight up arrow
+        val straight = makeArrow { px ->
+            fillRect(px, w, h, 21, 8, 27, 40, pureWhite)
+            fillRect(px, w, h, 14, 10, 34, 15, pureWhite)
+        }
+        val straightRes = NavVisualBannerDetector.analyzeArrow(straight, w, h)
+        assertNotNull(straightRes)
+        assertEquals(NavTurnType.STRAIGHT, straightRes!!.turnSpec.type)
+        assertEquals(16, straightRes.dHashHex.length)
+
+        // Right turn arrow (bottom-left stem going right at top)
+        val rightTurn = makeArrow { px ->
+            fillRect(px, w, h, 12, 16, 17, 40, pureWhite)
+            fillRect(px, w, h, 12, 10, 38, 16, pureWhite)
+        }
+        val rightRes = NavVisualBannerDetector.analyzeArrow(rightTurn, w, h)!!
+        assertEquals(NavTurnType.TURN, rightRes.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, rightRes.turnSpec.side)
+
+        // Left turn arrow (bottom-right stem going left at top)
+        val leftTurn = makeArrow { px ->
+            fillRect(px, w, h, 31, 16, 36, 40, pureWhite)
+            fillRect(px, w, h, 10, 10, 36, 16, pureWhite)
+        }
+        val leftRes = NavVisualBannerDetector.analyzeArrow(leftTurn, w, h)!!
+        assertEquals(NavTurnType.TURN, leftRes.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, leftRes.turnSpec.side)
+
+        // Slight right arrow
+        val slightRight = makeArrow { px ->
+            fillRect(px, w, h, 18, 26, 23, 40, pureWhite)
+            fillRect(px, w, h, 22, 16, 27, 27, pureWhite)
+            fillRect(px, w, h, 25, 8, 30, 17, pureWhite)
+        }
+        val slightRightRes = NavVisualBannerDetector.analyzeArrow(slightRight, w, h)!!
+        assertEquals(NavTurnType.SLIGHT_TURN, slightRightRes.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, slightRightRes.turnSpec.side)
+
+        // U-turn (inverted U with two separated vertical legs at bottom)
+        val uTurn = makeArrow { px ->
+            fillRect(px, w, h, 11, 12, 16, 40, pureWhite)
+            fillRect(px, w, h, 32, 12, 37, 40, pureWhite)
+            fillRect(px, w, h, 11, 8, 37, 13, pureWhite)
+        }
+        val uTurnRes = NavVisualBannerDetector.analyzeArrow(uTurn, w, h)!!
+        assertEquals(NavTurnType.U_TURN, uTurnRes.turnSpec.type)
+
+        // Wide 45° slight right arrow (diagonal stem + head, large dxScaled but not 90° horizontal bar)
+        val wideSlightRight = makeArrow { px ->
+            for (i in 0..24) {
+                val cx = 12 + (i * 0.75f).toInt()
+                val cy = 38 - i
+                fillRect(px, w, h, cx - 2, cy - 2, cx + 3, cy + 2, pureWhite)
+            }
+            // Arrowhead at top-right
+            fillRect(px, w, h, 26, 8, 34, 15, pureWhite)
+        }
+        val wideSlightRightRes = NavVisualBannerDetector.analyzeArrow(wideSlightRight, w, h)!!
+        assertEquals(NavTurnType.SLIGHT_TURN, wideSlightRightRes.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, wideSlightRightRes.turnSpec.side)
+
+        // Wide 45° slight left arrow
+        val wideSlightLeft = makeArrow { px ->
+            for (i in 0..24) {
+                val cx = 35 - (i * 0.75f).toInt()
+                val cy = 38 - i
+                fillRect(px, w, h, cx - 2, cy - 2, cx + 3, cy + 2, pureWhite)
+            }
+            fillRect(px, w, h, 13, 8, 21, 15, pureWhite)
+        }
+        val wideSlightLeftRes = NavVisualBannerDetector.analyzeArrow(wideSlightLeft, w, h)!!
+        assertEquals(NavTurnType.SLIGHT_TURN, wideSlightLeftRes.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, wideSlightLeftRes.turnSpec.side)
+
+        // Y-fork with right branch emphasized
+        val forkRight = makeArrow { px ->
+            // Bottom stem
+            fillRect(px, w, h, 21, 24, 27, 42, pureWhite)
+            // Left muted branch
+            fillRect(px, w, h, 12, 10, 16, 22, pureWhite)
+            // Right thick branch + arrowhead
+            fillRect(px, w, h, 30, 8, 38, 24, pureWhite)
+        }
+        val forkRightRes = NavVisualBannerDetector.analyzeArrow(forkRight, w, h)!!
+        assertEquals(NavTurnType.FORK, forkRightRes.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, forkRightRes.turnSpec.side)
+
+        // Y-fork with left branch emphasized
+        val forkLeft = makeArrow { px ->
+            // Bottom stem
+            fillRect(px, w, h, 21, 24, 27, 42, pureWhite)
+            // Left thick branch + arrowhead
+            fillRect(px, w, h, 10, 8, 18, 24, pureWhite)
+            // Right muted branch
+            fillRect(px, w, h, 32, 10, 36, 22, pureWhite)
+        }
+        val forkLeftRes = NavVisualBannerDetector.analyzeArrow(forkLeft, w, h)!!
+        assertEquals(NavTurnType.FORK, forkLeftRes.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, forkLeftRes.turnSpec.side)
+
+        // Sharp left (↙): stem on right going down to bottom, diagonal arm going down-left stopping above bottom 15%
+        val sharpLeft = makeArrow { px ->
+            fillRect(px, w, h, 31, 10, 36, 42, pureWhite)
+            fillRect(px, w, h, 18, 8, 35, 13, pureWhite)
+            fillRect(px, w, h, 12, 12, 18, 31, pureWhite)
+        }
+        val sharpLeftRes = NavVisualBannerDetector.analyzeArrow(sharpLeft, w, h)!!
+        assertEquals(NavTurnType.SHARP_TURN, sharpLeftRes.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, sharpLeftRes.turnSpec.side)
+
+        // Sharp right (↘): stem on left going down to bottom, diagonal arm going down-right stopping above bottom 15%
+        val sharpRight = makeArrow { px ->
+            fillRect(px, w, h, 12, 10, 17, 42, pureWhite)
+            fillRect(px, w, h, 13, 8, 30, 13, pureWhite)
+            fillRect(px, w, h, 30, 12, 36, 31, pureWhite)
+        }
+        val sharpRightRes = NavVisualBannerDetector.analyzeArrow(sharpRight, w, h)!!
+        assertEquals(NavTurnType.SHARP_TURN, sharpRightRes.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, sharpRightRes.turnSpec.side)
+
+        // MoviLink-style 90° left turn with pointed triangular arrowhead (barb creates 2 runs at ~30..45% height)
+        val pointedLeftTurn = makeArrow { px ->
+            // Right-side vertical stem
+            fillRect(px, w, h, 31, 16, 36, 42, pureWhite)
+            // Upper horizontal bar
+            fillRect(px, w, h, 14, 13, 36, 18, pureWhite)
+            // Pointed triangular tip extending above & below bar on the left
+            fillRect(px, w, h, 14, 7, 19, 23, pureWhite)
+            fillRect(px, w, h, 10, 10, 15, 20, pureWhite)
+            fillRect(px, w, h, 7, 13, 11, 17, pureWhite)
+        }
+        val pointedLeftRes = NavVisualBannerDetector.analyzeArrow(pointedLeftTurn, w, h)!!
+        assertEquals(NavTurnType.TURN, pointedLeftRes.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, pointedLeftRes.turnSpec.side)
+
+        // MoviLink-style 90° right turn with pointed triangular arrowhead
+        val pointedRightTurn = makeArrow { px ->
+            // Left-side vertical stem
+            fillRect(px, w, h, 12, 16, 17, 42, pureWhite)
+            // Upper horizontal bar
+            fillRect(px, w, h, 12, 13, 34, 18, pureWhite)
+            // Pointed triangular tip extending above & below bar on the right
+            fillRect(px, w, h, 29, 7, 34, 23, pureWhite)
+            fillRect(px, w, h, 33, 10, 38, 20, pureWhite)
+            fillRect(px, w, h, 37, 13, 41, 17, pureWhite)
+        }
+        val pointedRightRes = NavVisualBannerDetector.analyzeArrow(pointedRightTurn, w, h)!!
+        assertEquals(NavTurnType.TURN, pointedRightRes.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, pointedRightRes.turnSpec.side)
+    }
+
+    @Test
+    fun `findArrowTextSplitX separates arrow and 2-line or 1-line text in the blue gap`() {
+        // Synthetic 2-line collapsed banner (280x90): arrow at x=12..34, gap 35..47, text 48..250
+        val w2 = 280
+        val h2 = 90
+        val collapsed = IntArray(w2 * h2) { guidanceBlue }
+        fillRect(collapsed, w2, h2, 12, 16, 35, 74, pureWhite)
+        fillRect(collapsed, w2, h2, 48, 12, 130, 38, pureWhite)
+        fillRect(collapsed, w2, h2, 48, 48, 220, 76, pureWhite)
+        val splitCollapsed = NavVisualBannerDetector.findArrowTextSplitX(collapsed, w2, h2)
+        assertTrue("Expected split inside blue gap [35..47], got $splitCollapsed", splitCollapsed in 35..47)
+
+        // Synthetic 1-line expanded banner (295x48): arrow at x=12..34, gap 35..52, text 53..260
+        val w1 = 295
+        val h1 = 48
+        val expanded = IntArray(w1 * h1) { guidanceBlue }
+        fillRect(expanded, w1, h1, 12, 10, 35, 38, pureWhite)
+        fillRect(expanded, w1, h1, 53, 14, 120, 34, pureWhite)
+        fillRect(expanded, w1, h1, 140, 14, 260, 34, pureWhite)
+        val splitExpanded = NavVisualBannerDetector.findArrowTextSplitX(expanded, w1, h1)
+        assertTrue("Expected split inside blue gap [35..52], got $splitExpanded", splitExpanded in 35..52)
+    }
+
+    @Test
+    fun `cleanBannerOcrText strips sonosaki and splits distance and road`() {
+        val (d1, r1) = NavVisualBannerDetector.cleanBannerOcrText("1.4 km\nその先")
+        assertEquals("1.4 km", d1)
+        assertNull(r1)
+
+        val (d2, r2) = NavVisualBannerDetector.cleanBannerOcrText("510 m 松戸市立総合...")
+        assertEquals("510 m", d2)
+        assertEquals("松戸市立総合...", r2)
+
+        val (d3, r3) = NavVisualBannerDetector.cleanBannerOcrText("11 km その先 1\n久喜白岡JCT")
+        assertEquals("11 km", d3)
+        assertEquals("久喜白岡JCT", r3)
+
+        val (d4, r4) = NavVisualBannerDetector.cleanBannerOcrText("780 m その先 T\n三郷JCT")
+        assertEquals("780 m", d4)
+        assertEquals("三郷JCT", r4)
+
+        val (d5, r5) = NavVisualBannerDetector.cleanBannerOcrText("50 m その先ア")
+        assertEquals("50 m", d5)
+        assertNull(r5)
+    }
+
+    @Test
+    fun `NavNotificationParser uses visualTurnHint fallback and respects iconHashMap override`() {
+        val snap = NavNotificationSnapshot(
+            packageName = "jp.co.toyotaconnected.tlbsapp",
+            appVersionCode = 100L,
+            appVersionName = "1.0.0",
+            notificationKey = "vis:movilink",
+            title = "510 m",
+            text = "松戸市立総合...",
+            subText = null,
+            bigText = "510 m 松戸市立総合...",
+            isOngoing = true,
+            iconHash = "0123456789abcdef",
+            hasIcon = true,
+            postedAtMs = 1L,
+            visualTurnHint = NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
+        )
+        val parsedFallback = NavNotificationParser.parse(snap, null)!!
+        assertEquals(NavTurnType.SLIGHT_TURN, parsedFallback.turnType)
+        assertEquals(NavTurnSide.RIGHT, parsedFallback.turnSide)
+        assertEquals(510, parsedFallback.distanceMeters)
+        assertEquals("松戸市立総合...", parsedFallback.roadName)
+        assertEquals("visualArrow", parsedFallback.matchedBy)
+
+        val learnedProfile = NavProfile(
+            id = "learned",
+            packageName = "jp.co.toyotaconnected.tlbsapp",
+            displayName = "MoviLink",
+            source = NavProfile.SOURCE_CAPTURED,
+            iconHashMap = mapOf(
+                "0123456789abcdef" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.RIGHT),
+            ),
+        )
+        val parsedLearned = NavNotificationParser.parse(snap, learnedProfile)!!
+        assertEquals(NavTurnType.TURN, parsedLearned.turnType)
+        assertEquals(NavTurnSide.RIGHT, parsedLearned.turnSide)
+        assertEquals("iconHash", parsedLearned.matchedBy)
+    }
+
+    private fun cropPixels(
+        pixels: IntArray,
+        width: Int,
+        bounds: PixelBounds,
+    ): IntArray {
+        val tw = bounds.right - bounds.left
+        val th = bounds.bottom - bounds.top
+        val out = IntArray(tw * th)
+        for (y in 0 until th) {
+            System.arraycopy(pixels, (bounds.top + y) * width + bounds.left, out, y * tw, tw)
+        }
+        return out
+    }
+
+    private fun extractArrowSlice(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        splitX: Int,
+    ): IntArray {
+        val out = IntArray(splitX * height)
+        for (y in 0 until height) {
+            System.arraycopy(pixels, y * width, out, y * splitX, splitX)
+        }
+        return out
+    }
+
+    @Test
+    fun `trimBannerBounds strips top and bottom white divider lines`() {
+        val w = 225
+        val h = 40
+        val pixels = IntArray(w * h) { guidanceBlue }
+        // Top 1px white line and bottom 2px white divider line
+        fillRect(pixels, w, h, 0, 0, w, 1, pureWhite)
+        fillRect(pixels, w, h, 0, 38, w, 40, pureWhite)
+        // Arrow and text inside the blue banner
+        fillRect(pixels, w, h, 18, 8, 36, 30, pureWhite)
+        fillRect(pixels, w, h, 56, 12, 180, 28, pureWhite)
+
+        val trimmed = NavVisualBannerDetector.trimBannerBounds(pixels, w, h)
+        assertNotNull(trimmed)
+        assertEquals(PixelBounds(0, 1, 225, 38), trimmed)
+    }
+
+    @Test
+    fun `trimBannerBounds restores accurate arrow classification with bottom divider`() {
+        val w = 225
+        val h = 38
+
+        fun runTrimmedClassification(drawArrow: (IntArray) -> Unit): NavTurnSpec {
+            val pixels = IntArray(w * h) { guidanceBlue }
+            drawArrow(pixels)
+            // Text block on right (separated by blue gap around x=42..54)
+            fillRect(pixels, w, h, 56, 10, 160, 28, pureWhite)
+            // 2px full-width white separator at bottom that previously broke arrow analysis
+            fillRect(pixels, w, h, 0, h - 2, w, h, pureWhite)
+
+            val trimmed = NavVisualBannerDetector.trimBannerBounds(pixels, w, h)!!
+            val tw = trimmed.right - trimmed.left
+            val th = trimmed.bottom - trimmed.top
+            val cropped = cropPixels(pixels, w, trimmed)
+            val splitX = NavVisualBannerDetector.findArrowTextSplitX(cropped, tw, th)
+            val arrowPixels = extractArrowSlice(cropped, tw, th, splitX)
+            return NavVisualBannerDetector.analyzeArrow(arrowPixels, splitX, th)!!.turnSpec
+        }
+
+        // 90-degree right turn (↱)
+        val rightTurnSpec = runTrimmedClassification { px ->
+            fillRect(px, w, h, 18, 12, 22, 29, pureWhite)
+            fillRect(px, w, h, 18, 10, 36, 14, pureWhite)
+            fillRect(px, w, h, 31, 7, 36, 17, pureWhite)
+            fillRect(px, w, h, 35, 9, 39, 15, pureWhite)
+        }
+        assertEquals(NavTurnType.TURN, rightTurnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, rightTurnSpec.side)
+
+        // Slight left (↖)
+        val slightLeftSpec = runTrimmedClassification { px ->
+            fillRect(px, w, h, 26, 23, 30, 30, pureWhite)
+            fillRect(px, w, h, 23, 15, 27, 23, pureWhite)
+            fillRect(px, w, h, 20, 7, 24, 15, pureWhite)
+        }
+        assertEquals(NavTurnType.SLIGHT_TURN, slightLeftSpec.type)
+        assertEquals(NavTurnSide.LEFT, slightLeftSpec.side)
+
+        // Straight (↑)
+        val straightSpec = runTrimmedClassification { px ->
+            fillRect(px, w, h, 25, 8, 29, 30, pureWhite)
+            fillRect(px, w, h, 20, 10, 34, 14, pureWhite)
+        }
+        assertEquals(NavTurnType.STRAIGHT, straightSpec.type)
+    }
+
+    @Test
+    fun `cleanBannerOcrText strips truncated trailing parentheses but preserves closed ones`() {
+        val (d1, r1) = NavVisualBannerDetector.cleanBannerOcrText("890 m 鷹野五丁目 (...")
+        assertEquals("890 m", d1)
+        assertEquals("鷹野五丁目", r1)
+
+        val (d2, r2) = NavVisualBannerDetector.cleanBannerOcrText("750 m 鷹野五丁目(.")
+        assertEquals("750 m", d2)
+        assertEquals("鷹野五丁目", r2)
+
+        val (d3, r3) = NavVisualBannerDetector.cleanBannerOcrText("620 m 鷹野五丁目(..")
+        assertEquals("620 m", d3)
+        assertEquals("鷹野五丁目", r3)
+
+        val (d4, r4) = NavVisualBannerDetector.cleanBannerOcrText("400 m 鷹野五丁目 (")
+        assertEquals("400 m", d4)
+        assertEquals("鷹野五丁目", r4)
+
+        val (d5, r5) = NavVisualBannerDetector.cleanBannerOcrText("300 m 鷹野五丁目(東)")
+        assertEquals("300 m", d5)
+        assertEquals("鷹野五丁目(東)", r5)
+
+        val (d6, r6) = NavVisualBannerDetector.cleanBannerOcrText("19 km 久喜白岡JCT.")
+        assertEquals("19 km", d6)
+        assertEquals("久喜白岡JCT", r6)
+
+        val (d7, r7) = NavVisualBannerDetector.cleanBannerOcrText("510 m 松戸市立総合...")
+        assertEquals("510 m", d7)
+        assertEquals("松戸市立総合...", r7)
+    }
+
+    @Test
+    fun `analyzeArrow keeps 45-degree slight turns with wide arrowhead as SLIGHT_TURN`() {
+        val w = 48
+        val h = 48
+
+        // Slight right (↗): arrowhead spans ~60% of tw (maxTopRunRatio ≈ 0.60, dxScaled ≈ 0.37)
+        val slightRightWideHead = IntArray(w * h) { guidanceBlue }
+        fillRect(slightRightWideHead, w, h, 14, 26, 18, 38, pureWhite)
+        fillRect(slightRightWideHead, w, h, 16, 20, 21, 27, pureWhite)
+        fillRect(slightRightWideHead, w, h, 19, 16, 24, 21, pureWhite)
+        fillRect(slightRightWideHead, w, h, 22, 10, 34, 16, pureWhite)
+        fillRect(slightRightWideHead, w, h, 28, 10, 34, 21, pureWhite)
+        val rightRes = NavVisualBannerDetector.analyzeArrow(slightRightWideHead, w, h)!!
+        assertEquals(NavTurnType.SLIGHT_TURN, rightRes.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, rightRes.turnSpec.side)
+
+        // Mirrored slight left (↖)
+        val slightLeftWideHead = IntArray(w * h) { guidanceBlue }
+        fillRect(slightLeftWideHead, w, h, 30, 26, 34, 38, pureWhite)
+        fillRect(slightLeftWideHead, w, h, 27, 20, 32, 27, pureWhite)
+        fillRect(slightLeftWideHead, w, h, 24, 16, 29, 21, pureWhite)
+        fillRect(slightLeftWideHead, w, h, 14, 10, 26, 16, pureWhite)
+        fillRect(slightLeftWideHead, w, h, 14, 10, 20, 21, pureWhite)
+        val leftRes = NavVisualBannerDetector.analyzeArrow(slightLeftWideHead, w, h)!!
+        assertEquals(NavTurnType.SLIGHT_TURN, leftRes.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, leftRes.turnSpec.side)
+    }
+}

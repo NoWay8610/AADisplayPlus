@@ -84,6 +84,24 @@
 
         </LinearLayout>
 
+        <TextView
+            android:id="@+id/tvNavDebug"
+            android:layout_width="match_parent"
+            android:layout_height="24dp"
+            android:background="#FF141E2B"
+            android:ellipsize="end"
+            android:fontFamily="monospace"
+            android:gravity="center_vertical"
+            android:includeFontPadding="false"
+            android:maxLines="1"
+            android:paddingHorizontal="10dp"
+            android:singleLine="true"
+            android:textColor="#FFA7FFEB"
+            android:textSize="11sp"
+            android:visibility="gone"
+            tools:text="NAV: CLUS:Y FOC:Y TURN:300m 環状七号線 (builtin_google_maps)"
+            tools:visibility="visible" />
+
     </LinearLayout>
 
     <LinearLayout

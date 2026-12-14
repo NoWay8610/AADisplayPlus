@@ -11,13 +11,21 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.preference.Preference
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.TwoStatePreference
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.duzhaokun123.template.bases.BaseActivity
+import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.ActivitySettingsBinding
+import io.github.nitsuya.aa.display.nav.NavCustomIconStore
+import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.service.MediaNotificationListenerService
+import io.github.nitsuya.aa.display.service.NavAccessibilityService
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
+import io.github.nitsuya.template.bases.runIO
+import io.github.nitsuya.template.bases.runMain
 
 
 class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsBinding::class.java) {
@@ -32,6 +40,29 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
         private val locationPermissionLauncher = registerForActivityResult(
             ActivityResultContracts.RequestMultiplePermissions()
         ) { }
+
+        private val customAtlasPickerLauncher = registerForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val ctx = context ?: return@registerForActivityResult
+            runIO {
+                val ok = NavCustomIconStore.importAtlas(ctx, uri)
+                runMain {
+                    if (!isAdded) return@runMain
+                    if (ok) {
+                        preferenceManager.sharedPreferences?.edit()
+                            ?.putBoolean(AADisplayConfig.CarNavCustomBitmapEnabled.key, true)
+                            ?.apply()
+                        updateCustomBitmapPreferences()
+                        Toast.makeText(requireContext(), R.string.toast_car_nav_custom_bitmap_imported, Toast.LENGTH_SHORT).show()
+                    } else {
+                        updateCustomBitmapPreferences()
+                        Toast.makeText(requireContext(), R.string.toast_car_nav_custom_bitmap_import_failed, Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
 
         private fun ensureLocationPermissionIfNeeded() {
             val ctx = requireContext()
@@ -63,6 +94,13 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             findPreference<Preference>("DebugInputInjectionLog")?.setOnPreferenceChangeListener { _, newValue ->
                 AADisplayLogger.enabled = newValue as Boolean
                 if (newValue) AADisplayLogger.clear()
+                true
+            }
+
+            findPreference<Preference>(AADisplayConfig.DisplayImePolicy.key)?.setOnPreferenceChangeListener { _, newValue ->
+                (newValue as? String)?.toIntOrNull()?.let { policy ->
+                    runIO { CoreApi.setDisplayImePolicy(policy) }
+                }
                 true
             }
 
@@ -124,12 +162,77 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                 }
                 true
             }
+
+            val warnNavAccess: (Any?) -> Boolean = { newValue ->
+                if (newValue == true && !NavAccessibilityService.isEnabled(requireContext())) {
+                    Toast.makeText(requireContext(), R.string.toast_car_nav_need_accessibility, Toast.LENGTH_LONG).show()
+                }
+                true
+            }
+            findPreference<Preference>(AADisplayConfig.CarNavClusterEnabled.key)?.setOnPreferenceChangeListener { _, v ->
+                warnNavAccess(v)
+            }
+            findPreference<Preference>(AADisplayConfig.CarNavCaptureEnabled.key)?.setOnPreferenceChangeListener { _, v ->
+                NavNotificationBus.captureEnabled = (v == true)
+                warnNavAccess(v)
+            }
+            findPreference<Preference>("CarNavProfileManager")?.setOnPreferenceClickListener {
+                NavProfileManagerDialog.show(requireContext())
+                true
+            }
+            findPreference<Preference>("CarNavAccessibilityAccess")?.setOnPreferenceClickListener {
+                runCatching {
+                    startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                }
+                true
+            }
+            findPreference<Preference>(AADisplayConfig.CarNavCustomBitmapEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
+                if (newValue == true && !NavCustomIconStore.hasCustomAtlas(requireContext())) {
+                    Toast.makeText(requireContext(), R.string.toast_car_nav_custom_bitmap_need_image, Toast.LENGTH_LONG).show()
+                    false
+                } else {
+                    true
+                }
+            }
+            findPreference<Preference>("CarNavCustomBitmapImage")?.setOnPreferenceClickListener {
+                val ctx = requireContext()
+                if (!NavCustomIconStore.hasCustomAtlas(ctx)) {
+                    customAtlasPickerLauncher.launch(arrayOf("image/*"))
+                } else {
+                    val actions = arrayOf(
+                        getString(R.string.car_nav_custom_bitmap_action_change),
+                        getString(R.string.car_nav_custom_bitmap_action_clear),
+                    )
+                    MaterialAlertDialogBuilder(ctx)
+                        .setTitle(R.string.pref_car_nav_custom_bitmap_image_title)
+                        .setItems(actions) { _, which ->
+                            when (which) {
+                                0 -> customAtlasPickerLauncher.launch(arrayOf("image/*"))
+                                1 -> {
+                                    NavCustomIconStore.clearAtlas(ctx)
+                                    preferenceManager.sharedPreferences?.edit()
+                                        ?.putBoolean(AADisplayConfig.CarNavCustomBitmapEnabled.key, false)
+                                        ?.apply()
+                                    updateCustomBitmapPreferences()
+                                    Toast.makeText(ctx, R.string.toast_car_nav_custom_bitmap_cleared, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+                true
+            }
             updateNotificationAccessSummary()
+            updateAccessibilityAccessSummary()
+            updateCustomBitmapPreferences()
         }
 
         override fun onResume() {
             super.onResume()
             updateNotificationAccessSummary()
+            updateAccessibilityAccessSummary()
+            updateCustomBitmapPreferences()
         }
 
         private fun updateNotificationAccessSummary() {
@@ -138,6 +241,36 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             pref.setSummary(
                 if (granted) R.string.pref_media_bar_notification_access_granted
                 else R.string.pref_media_bar_notification_access_denied
+            )
+        }
+
+        private fun updateAccessibilityAccessSummary() {
+            val pref = findPreference<Preference>("CarNavAccessibilityAccess") ?: return
+            val granted = NavAccessibilityService.isEnabled(requireContext())
+            pref.setSummary(
+                if (granted) R.string.pref_car_nav_accessibility_access_granted
+                else R.string.pref_car_nav_accessibility_access_denied
+            )
+        }
+
+        private fun updateCustomBitmapPreferences() {
+            val ctx = context ?: return
+            val hasAtlas = NavCustomIconStore.hasCustomAtlas(ctx)
+            val prefs = preferenceManager.sharedPreferences
+            if (!hasAtlas && prefs?.getBoolean(AADisplayConfig.CarNavCustomBitmapEnabled.key, false) == true) {
+                prefs.edit().putBoolean(AADisplayConfig.CarNavCustomBitmapEnabled.key, false).apply()
+            }
+            findPreference<TwoStatePreference>(AADisplayConfig.CarNavCustomBitmapEnabled.key)?.apply {
+                isEnabled = hasAtlas
+                isChecked = hasAtlas && (prefs?.getBoolean(AADisplayConfig.CarNavCustomBitmapEnabled.key, false) == true)
+                setSummary(
+                    if (hasAtlas) R.string.pref_car_nav_custom_bitmap_enabled_summary_ready
+                    else R.string.pref_car_nav_custom_bitmap_enabled_summary_unregistered
+                )
+            }
+            findPreference<Preference>("CarNavCustomBitmapImage")?.setSummary(
+                if (hasAtlas) R.string.pref_car_nav_custom_bitmap_image_summary_registered
+                else R.string.pref_car_nav_custom_bitmap_image_summary_empty
             )
         }
 

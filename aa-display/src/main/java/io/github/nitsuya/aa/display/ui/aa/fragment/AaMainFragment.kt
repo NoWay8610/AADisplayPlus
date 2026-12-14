@@ -20,12 +20,19 @@ import io.github.duzhaokun123.template.bases.BaseFragment
 import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.FragmentAaMainBinding
+import io.github.nitsuya.aa.display.nav.NavClusterCommandPolicy
+import io.github.nitsuya.aa.display.nav.NavCustomIconAtlas
+import io.github.nitsuya.aa.display.nav.NavCustomIconStore
+import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.ui.aa.AaDisplayActivityKt
 import io.github.nitsuya.aa.display.ui.aa.CarGpsBridge
+import io.github.nitsuya.aa.display.ui.aa.CarNavigationBridge
 import io.github.nitsuya.aa.display.ui.aa.GpsDebugSnapshot
 import io.github.nitsuya.aa.display.ui.aa.GpsOverrideStatus
 import io.github.nitsuya.aa.display.ui.aa.MediaSessionBridge
 import io.github.nitsuya.aa.display.ui.aa.MediaUiState
+import io.github.nitsuya.aa.display.ui.aa.NavClusterDebugSnapshot
+import io.github.nitsuya.aa.display.ui.aa.NavVisualScreenAnalyzer
 import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
@@ -75,6 +82,16 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     private var carGpsBridge: CarGpsBridge? = null
     private var lastGpsDebugEnabled: Boolean? = null
     private var lastGpsDebugPosition: MediaBarPosition? = null
+    private var carNavigationBridge: CarNavigationBridge? = null
+    private var navVisualAnalyzer: NavVisualScreenAnalyzer? = null
+    private var lastNavDebugEnabled: Boolean? = null
+    private val navPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        if (key == null || key.startsWith("CarNav")) {
+            runMain {
+                if (isAdded) refreshNavConfig()
+            }
+        }
+    }
 
     private var car:Car? = null
     private var carManager: CarFirstPartyManager? = null
@@ -84,10 +101,12 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                 carManager = car.getGmsCarFirstPartyManager()
             }
             carGpsBridge?.attachCar(car)
+            carNavigationBridge?.attachCar(car)
         }
         override fun onDisconnected(car: Car) {
             carManager = null
             carGpsBridge?.detachCar()
+            carNavigationBridge?.detachCar()
         }
     }
 
@@ -180,10 +199,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
 
     override fun initViews() {
         config = this.requireContext().getSharedPreferences(AADisplayConfig.ConfigName, Context.MODE_PRIVATE)
+        config.registerOnSharedPreferenceChangeListener(navPrefListener)
         setupMediaBar()
         setupCarGpsBridge()
+        setupCarNavigationBridge()
         refreshMediaBarConfig()
         refreshGpsConfig()
+        refreshNavConfig()
         baseBinding.tvDisplay.post  {
             // 仅这里建 adapter + 全套 setup（触摸/接收器/Car）。**不**预设 lastApplied，
             // 把 VD 尺寸的权威来源交给 surface 回调（syncVd）—— post() 采样可能过早/过时，
@@ -200,6 +222,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                     @SuppressLint("ClickableViewAccessibility")
                     override fun onAvailableDisplay(displayId: Int, create: Boolean) {
                         this@AaMainFragment.displayId = displayId
+                        NavNotificationBus.targetDisplayId = displayId
                         runMain {
                             if (baseBinding.tvDisplay.isAvailable) {
                                 CoreApi.setDisplaySurface(Surface(baseBinding.tvDisplay.surfaceTexture))
@@ -261,6 +284,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         isForeground = true
         refreshMediaBarConfig()
         refreshGpsConfig()
+        refreshNavConfig()
         Log.i(TAG, "AaMainFragment.onResume: displayId=$displayId")
     }
 
@@ -272,10 +296,18 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::config.isInitialized) {
+            config.unregisterOnSharedPreferenceChangeListener(navPrefListener)
+        }
         mediaSessionBridge?.stop()
         mediaSessionBridge = null
         carGpsBridge?.stop()
         carGpsBridge = null
+        carNavigationBridge?.stop()
+        carNavigationBridge = null
+        navVisualAnalyzer?.stop()
+        navVisualAnalyzer = null
+        NavNotificationBus.targetDisplayId = Display.INVALID_DISPLAY
         CoreApi.onDestroyDisplay()
         tryOrNull {
             this@AaMainFragment.requireContext().unregisterReceiver(broadcastReceiver)
@@ -313,6 +345,17 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         }
     }
 
+    private fun setupCarNavigationBridge() {
+        carNavigationBridge = CarNavigationBridge(requireContext()) { snapshot ->
+            renderNavSnapshot(snapshot)
+        }
+        navVisualAnalyzer = NavVisualScreenAnalyzer(
+            context = requireContext(),
+            windowProvider = { AaDisplayActivityKt.currentWindow() },
+            targetViewProvider = { if (isForeground && baseBinding.tvDisplay.isAvailable) baseBinding.tvDisplay else null },
+        )
+    }
+
     private fun refreshMediaBarConfig() {
         val enabled = AADisplayConfig.MediaBarEnabled.get(config)
         val position = MediaBarPosition.fromConfig(AADisplayConfig.MediaBarPosition.get(config))
@@ -346,6 +389,36 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             staleTimeoutMs = staleTimeoutMs,
             debugEnabled = debugEnabled,
         )
+    }
+
+    private fun refreshNavConfig() {
+        val relayEnabled = AADisplayConfig.CarNavClusterEnabled.get(config)
+        val captureEnabled = AADisplayConfig.CarNavCaptureEnabled.get(config)
+        val debugEnabled = AADisplayConfig.CarNavDebugEnabled.get(config)
+        val pollIntervalMs = NavClusterCommandPolicy.normalizePollIntervalMs(
+            AADisplayConfig.CarNavPollIntervalMs.get(config),
+        )
+        val customBitmapEnabled = NavCustomIconAtlas.effectiveCustomBitmapEnabled(
+            settingEnabled = AADisplayConfig.CarNavCustomBitmapEnabled.get(config),
+            hasRegisteredAtlas = NavCustomIconStore.hasCustomAtlas(requireContext()),
+        )
+        if (lastNavDebugEnabled != debugEnabled) {
+            lastNavDebugEnabled = debugEnabled
+            baseBinding.tvNavDebug.visibility = if (debugEnabled) View.VISIBLE else View.GONE
+        }
+        navVisualAnalyzer?.setPollIntervalMs(pollIntervalMs)
+        carNavigationBridge?.updateConfig(
+            relayEnabled = relayEnabled,
+            captureEnabled = captureEnabled,
+            debugEnabled = debugEnabled,
+            minIntervalFloorMs = pollIntervalMs,
+            customBitmapEnabled = customBitmapEnabled,
+        )
+        if (relayEnabled || captureEnabled) {
+            navVisualAnalyzer?.start()
+        } else {
+            navVisualAnalyzer?.stop()
+        }
     }
 
     private fun dockContainerFor(position: MediaBarPosition): LinearLayout {
@@ -594,6 +667,32 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                     )
                 }
             }
+        }
+    }
+
+    private fun renderNavSnapshot(snapshot: NavClusterDebugSnapshot) {
+        if (lastNavDebugEnabled != true) return
+        if (!snapshot.hasAccessibilityPermission && !snapshot.hasNotificationPermission) {
+            baseBinding.tvNavDebug.text = "NAV: ユーザー補助または通知アクセス権限が必要です"
+            return
+        }
+        val permTag = "ACC:${if (snapshot.hasAccessibilityPermission) "Y" else "N"}/SVC:${if (snapshot.accessibilityConnected) "Y" else "N"}/NTF:${if (snapshot.hasNotificationPermission) "Y" else "N"}"
+        val stateTag = when {
+            snapshot.lastError != null -> "ERR:${snapshot.lastError}"
+            !snapshot.relayEnabled && snapshot.captureEnabled -> "CAPTURE"
+            !snapshot.relayEnabled -> "OFF"
+            snapshot.clusterStarted -> "CLUS:Y(t${snapshot.clusterType}${if (snapshot.clusterSupportsImages) ",IMG" else ""})"
+            else -> "CLUS:N"
+        }
+        val focTag = if (snapshot.hasNavFocus) "FOC:Y" else "FOC:N"
+        val txTag = "TX:${snapshot.txCount}"
+        val guidance = snapshot.guidance
+        baseBinding.tvNavDebug.text = if (guidance != null) {
+            val dist = if (guidance.distanceMeters >= 0) "${guidance.distanceMeters}m" else "-"
+            val prof = guidance.profileId ?: "auto"
+            "NAV: $stateTag $focTag $txTag ${guidance.turnDebugLabel()} $dist ${guidance.roadName} [$prof] ($permTag)"
+        } else {
+            "NAV: $stateTag $focTag $txTag $permTag [${snapshot.accessibilityDiag}] VIS:${snapshot.visualDiag}"
         }
     }
 

@@ -68,6 +68,7 @@ class AaVirtualDisplayAdapter(
         private const val VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED = 1 shl 12
         private const val VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED = 1 shl 13
         private const val VIRTUAL_DISPLAY_FLAG_OWN_FOCUS = 1 shl 14
+        private val POLICY_RETRY_DELAYS_MS = longArrayOf(100L, 250L, 500L, 1000L)
     }
 
     /** Default launch package name: the app package to launch when virtual display is created, can be null */
@@ -96,6 +97,9 @@ class AaVirtualDisplayAdapter(
     private var shellPrepared = false
     private val lifecycle = ProjectionLifecycle()
     private val input = ProjectionInput(lifecycle)
+    private val policyRetryHandler = Handler(Looper.getMainLooper())
+    private var pendingPolicyRetry: Runnable? = null
+    private var policiesConfirmedForDisplayId: Int = Display.INVALID_DISPLAY
     private val mirrorLock = Any()
     private val injectionDiagnostics = InjectionDiagnostics(runCatching {
         AADisplayConfig.DebugInputInjectionLog.get(config)
@@ -150,7 +154,12 @@ class AaVirtualDisplayAdapter(
     }
 
     fun setSurface(surface: Surface?){
-        if (isReady) mVirtualDisplay.surface = surface
+        if (isReady) {
+            mVirtualDisplay.surface = surface
+            if (surface != null && policiesConfirmedForDisplayId != mDisplayId) {
+                applyDisplayPoliciesWithRetry()
+            }
+        }
     }
 
     @SuppressLint("WrongConstant")
@@ -160,15 +169,14 @@ class AaVirtualDisplayAdapter(
         val indent = Binder.clearCallingIdentity()
         val displayName = "AADisplay-${System.currentTimeMillis()}"
         try {
-            val flags = (DisplayManager.VIRTUAL_DISPLAY_FLAG_SECURE
-                or DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+            val flags = (DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                or DisplayManager.VIRTUAL_DISPLAY_FLAG_SECURE
                 or DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
                 or VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH
                 or VIRTUAL_DISPLAY_FLAG_TRUSTED
                 or VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP
                 or VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED
-                or VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED
-                or VIRTUAL_DISPLAY_FLAG_OWN_FOCUS)
+                or VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED)
             mVirtualDisplay = AndroidHook.DisplayGroupIsolation.duringCreation(displayName) {
                 createVirtualDisplay(displayName, width, height, densityDpi, flags)
             }
@@ -190,7 +198,7 @@ class AaVirtualDisplayAdapter(
         mDensityDpi = densityDpi
         lifecycle.coreCreated()
         reportDisplayGroups()
-        applyDisplayPolicies()
+        applyDisplayPoliciesWithRetry()
         runCatching {
             mDisplayWindowManager = context.createDisplayContext(mVirtualDisplay.display)
                 .createWindowContext(mVirtualDisplay.display, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
@@ -233,28 +241,77 @@ class AaVirtualDisplayAdapter(
         if (lifecycle.takeReadyNotification()) onVirtualDisplayCreated(mDisplayId)
     }
 
-    private fun applyDisplayPolicies() {
-        // Resolve optional methods against the runtime framework interface, never the module's stubs.
-        val decorsSetter = runCatching {
-            ProjectionCompatibility.select(IWindowManager::class.java.methods.asIterable(),
-                "setShouldShowSystemDecors", Void.TYPE, Integer.TYPE, java.lang.Boolean.TYPE).method
-        }.getOrNull()
-        fun report(name: String, outcome: DisplayPolicyRequests.Outcome) {
-            log(TAG, "display policy $name: displayId=$mDisplayId, request=${outcome.requested}, " +
-                "set=${if (!outcome.setterAvailable) "unavailable" else if (outcome.set) "applied" else "failed"}, " +
-                "actual=${outcome.actual ?: "unknown"}")
+    private fun applyDisplayPoliciesWithRetry(attempt: Int = 0) {
+        pendingPolicyRetry?.let { policyRetryHandler.removeCallbacks(it) }
+        pendingPolicyRetry = null
+        if (!isReady || mDisplayId <= Display.DEFAULT_DISPLAY) return
+        if (applyDisplayPolicies()) return
+        if (attempt < POLICY_RETRY_DELAYS_MS.size) {
+            val delayMs = POLICY_RETRY_DELAYS_MS[attempt]
+            val retry = Runnable { applyDisplayPoliciesWithRetry(attempt + 1) }
+            pendingPolicyRetry = retry
+            policyRetryHandler.postDelayed(retry, delayMs)
         }
-        val ime = AADisplayConfig.DisplayImePolicy.get(config)
-        report("IME", DisplayPolicyRequests.apply(ime, { Instances.iWindowManager.setDisplayImePolicy(mDisplayId, ime) }) {
-            Instances.iWindowManager.getDisplayImePolicy(mDisplayId)
-        })
-        report("insecureKeyguard", DisplayPolicyRequests.apply(true, { Instances.iWindowManager.setShouldShowWithInsecureKeyguard(mDisplayId, true) }) {
-            Instances.iWindowManager.shouldShowWithInsecureKeyguard(mDisplayId)
-        })
-        report("systemDecors", DisplayPolicyRequests.apply(false,
-            decorsSetter?.let { method -> { method.invoke(Instances.iWindowManager, mDisplayId, false); Unit } }) {
-            Instances.iWindowManager.shouldShowSystemDecors(mDisplayId)
-        })
+    }
+
+    private fun applyDisplayPolicies(): Boolean {
+        val ident = Binder.clearCallingIdentity()
+        try {
+            // Resolve optional methods against the runtime framework interface, never the module's stubs.
+            val decorsSetter = runCatching {
+                ProjectionCompatibility.select(IWindowManager::class.java.methods.asIterable(),
+                    "setShouldShowSystemDecors", Void.TYPE, Integer.TYPE, java.lang.Boolean.TYPE).method
+            }.getOrNull()
+            fun report(name: String, outcome: DisplayPolicyRequests.Outcome) {
+                val msg = "display policy $name: displayId=$mDisplayId, request=${outcome.requested}, " +
+                    "set=${if (!outcome.setterAvailable) "unavailable" else if (outcome.set) "applied" else "failed"}, " +
+                    "actual=${outcome.actual ?: "unknown"}"
+                log(TAG, msg)
+                android.util.Log.i(TAG, msg)
+            }
+            report("systemDecors", DisplayPolicyRequests.apply(false,
+                decorsSetter?.let { method -> { method.invoke(Instances.iWindowManager, mDisplayId, false); Unit } }) {
+                Instances.iWindowManager.shouldShowSystemDecors(mDisplayId)
+            })
+            val keyguardOutcome = DisplayPolicyRequests.apply(true, { Instances.iWindowManager.setShouldShowWithInsecureKeyguard(mDisplayId, true) }) {
+                Instances.iWindowManager.shouldShowWithInsecureKeyguard(mDisplayId)
+            }
+            report("insecureKeyguard", keyguardOutcome)
+            val ime = AADisplayConfig.DisplayImePolicy.get(CoreManagerService.config ?: config)
+            val imeOutcome = DisplayPolicyRequests.apply(ime, { Instances.iWindowManager.setDisplayImePolicy(mDisplayId, ime) }) {
+                Instances.iWindowManager.getDisplayImePolicy(mDisplayId)
+            }
+            report("IME", imeOutcome)
+            val confirmed = imeOutcome.set && imeOutcome.actual == ime
+            if (confirmed) {
+                policiesConfirmedForDisplayId = mDisplayId
+            }
+            return confirmed
+        } finally {
+            Binder.restoreCallingIdentity(ident)
+        }
+    }
+
+    fun updateImePolicy(imePolicy: Int): Boolean {
+        if (imePolicy !in 0..2 || !isReady || mDisplayId <= Display.DEFAULT_DISPLAY) return false
+        val ident = Binder.clearCallingIdentity()
+        try {
+            val outcome = DisplayPolicyRequests.apply(imePolicy, { Instances.iWindowManager.setDisplayImePolicy(mDisplayId, imePolicy) }) {
+                Instances.iWindowManager.getDisplayImePolicy(mDisplayId)
+            }
+            val msg = "display policy IME(live): displayId=$mDisplayId, request=${outcome.requested}, " +
+                "set=${if (!outcome.setterAvailable) "unavailable" else if (outcome.set) "applied" else "failed"}, " +
+                "actual=${outcome.actual ?: "unknown"}"
+            log(TAG, msg)
+            android.util.Log.i(TAG, msg)
+            val confirmed = outcome.set && outcome.actual == imePolicy
+            if (confirmed) {
+                policiesConfirmedForDisplayId = mDisplayId
+            }
+            return confirmed
+        } finally {
+            Binder.restoreCallingIdentity(ident)
+        }
     }
 
     private fun reportDisplayGroups() {
@@ -335,12 +392,17 @@ class AaVirtualDisplayAdapter(
         // Reload configuration
         mLauncherPackage = AADisplayConfig.LauncherPackage.get(CoreManagerService.config)
         mHomePackage = AADisplayConfig.HomePackage.get(CoreManagerService.config)
+        policiesConfirmedForDisplayId = Display.INVALID_DISPLAY
+        applyDisplayPoliciesWithRetry()
     }
 
     fun onDestroy() {
         check(Looper.myLooper() == Looper.getMainLooper())
         // Do not wait for a synchronous input injection while retiring this session.
         if (!lifecycle.destroy()) return
+        pendingPolicyRetry?.let { policyRetryHandler.removeCallbacks(it) }
+        pendingPolicyRetry = null
+        policiesConfirmedForDisplayId = Display.INVALID_DISPLAY
         val displayId = mDisplayId
         mDisplayId = Display.INVALID_DISPLAY
         if (listenerRegistered) {
