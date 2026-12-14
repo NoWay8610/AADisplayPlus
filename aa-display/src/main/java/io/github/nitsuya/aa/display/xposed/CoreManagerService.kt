@@ -156,6 +156,8 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     override fun onCreateDisplay(width: Int, height: Int, densityDpi: Int, listener: IVirtualDisplayCreatedListener){
         runMain {
             mAaVirtualDisplayAdapter?.takeIf { it.isReady }?.apply {
+                configProvider.reload()
+                cachedConfig = null
                 onReconnected(width, height, densityDpi)
                 runCatching { mDisplayWindow?.onResume(width, height) }
                     .onFailure { log(TAG, "auxiliary reconnect failed; core display remains usable", it) }
@@ -434,5 +436,13 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     override fun clearCarLocation() {
         if (!BridgeService.isAuthorizedCaller()) return
         CarLocationHook.clearCarLocation()
+    }
+
+    override fun setDisplayImePolicy(imePolicy: Int): Boolean {
+        if (!BridgeService.isAuthorizedCaller()) return false
+        if (imePolicy !in 0..2) return false
+        configProvider.reload()
+        cachedConfig = null
+        return mAaVirtualDisplayAdapter?.updateImePolicy(imePolicy) ?: false
     }
 }

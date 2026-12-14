@@ -1,0 +1,513 @@
+package io.github.nitsuya.aa.display.ui.aa
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.PixelCopy
+import android.view.View
+import android.view.Window
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import io.github.nitsuya.aa.display.nav.NavClusterCommandPolicy
+import io.github.nitsuya.aa.display.nav.NavNotificationBus
+import io.github.nitsuya.aa.display.nav.NavNotificationSnapshot
+import io.github.nitsuya.aa.display.nav.NavVisualBannerDetector
+import io.github.nitsuya.aa.display.nav.NormalizedRect
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.roundToInt
+
+class NavVisualScreenAnalyzer(
+    private val context: Context,
+    private val windowProvider: () -> Window?,
+    private val targetViewProvider: () -> View?,
+) {
+    companion object {
+        private const val TAG = "AADisplay_NavVisual"
+        private const val DEFAULT_POLL_INTERVAL_MS = NavClusterCommandPolicy.DEFAULT_POLL_INTERVAL_MS
+        private const val ACCESSIBILITY_SUPPRESS_MS = 3_000L
+        private const val MAX_CAPTURE_WIDTH = 960
+        private const val SCAN_WIDTH = 320
+        private const val OCR_TIMEOUT_MS = 2_000L
+        private const val DEFAULT_MOVILINK_PKG = "jp.co.toyotaconnected.tlbsapp"
+    }
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val inFlight = AtomicBoolean(false)
+    private val versionCache = ConcurrentHashMap<String, Pair<Long?, String?>>()
+    private val lock = Any()
+
+    private var copyThread: HandlerThread? = null
+    private var copyHandler: Handler? = null
+    private var recognizer: TextRecognizer? = null
+    private var reusableBmp: Bitmap? = null
+
+    @Volatile
+    private var running = false
+    @Volatile
+    private var pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
+    private var consecutiveMisses = 0
+    private var lastActivePkg: String? = null
+    private var lastFingerprint: String? = null
+    private var lastBannerPixelSignature: Long? = null
+
+    private val pollRunnable = object : Runnable {
+        override fun run() {
+            if (!running) return
+            requestCapture()
+            if (running) {
+                mainHandler.postDelayed(this, pollIntervalMs)
+            }
+        }
+    }
+
+    fun setPollIntervalMs(intervalMs: Long) {
+        val normalized = intervalMs.coerceIn(
+            NavClusterCommandPolicy.MIN_POLL_INTERVAL_MS,
+            NavClusterCommandPolicy.MAX_POLL_INTERVAL_MS,
+        )
+        if (pollIntervalMs == normalized) return
+        pollIntervalMs = normalized
+        if (running) {
+            mainHandler.removeCallbacks(pollRunnable)
+            mainHandler.postDelayed(pollRunnable, normalized)
+        }
+    }
+
+    fun start() {
+        synchronized(lock) {
+            if (running) return
+            running = true
+            consecutiveMisses = 0
+            if (copyThread == null || copyThread?.isAlive != true) {
+                val thread = HandlerThread("NavPixelCopy").apply {
+                    isDaemon = true
+                    start()
+                }
+                copyThread = thread
+                copyHandler = Handler(thread.looper)
+            }
+            if (recognizer == null) {
+                recognizer = TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+            }
+        }
+        mainHandler.removeCallbacks(pollRunnable)
+        mainHandler.postDelayed(pollRunnable, pollIntervalMs)
+    }
+
+    fun stop() {
+        val prevPkg: String?
+        synchronized(lock) {
+            if (!running && copyThread == null && recognizer == null && reusableBmp == null) return
+            running = false
+            mainHandler.removeCallbacks(pollRunnable)
+            prevPkg = lastActivePkg
+            lastActivePkg = null
+            lastFingerprint = null
+            lastBannerPixelSignature = null
+            consecutiveMisses = 0
+            NavNotificationBus.lastVisualDiag = "-"
+            runCatching { recognizer?.close() }
+            recognizer = null
+            runCatching { reusableBmp?.takeIf { !it.isRecycled }?.recycle() }
+            reusableBmp = null
+            copyHandler = null
+            runCatching { copyThread?.quitSafely() }
+            copyThread = null
+        }
+        inFlight.set(false)
+        if (prevPkg != null) {
+            NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+        }
+    }
+
+    private fun getOrCreateRecognizer(): TextRecognizer {
+        synchronized(lock) {
+            recognizer?.let { return it }
+            return TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+                .also { recognizer = it }
+        }
+    }
+
+    private fun obtainReusableBitmap(width: Int, height: Int): Bitmap {
+        synchronized(lock) {
+            val existing = reusableBmp
+            if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+                return existing
+            }
+            existing?.takeIf { !it.isRecycled }?.recycle()
+            return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                reusableBmp = it
+            }
+        }
+    }
+
+    private fun requestCapture() {
+        if (!running || !NavNotificationBus.isActive()) {
+            NavNotificationBus.lastVisualDiag = "IDLE"
+            return
+        }
+        val nowElapsed = SystemClock.elapsedRealtime()
+        if (nowElapsed - NavNotificationBus.lastAccessibilityDispatchElapsedMs < ACCESSIBILITY_SUPPRESS_MS) {
+            NavNotificationBus.lastVisualDiag = "ACC_OK"
+            return
+        }
+        if (!inFlight.compareAndSet(false, true)) return
+
+        val window = windowProvider()
+        val view = targetViewProvider()
+        val handler = synchronized(lock) { copyHandler }
+        if (window == null || view == null || handler == null || !view.isAttachedToWindow || view.width <= 0 || view.height <= 0) {
+            NavNotificationBus.lastVisualDiag = "NO_WIN"
+            inFlight.set(false)
+            return
+        }
+
+        val loc = IntArray(2)
+        view.getLocationInWindow(loc)
+        val srcRect = Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
+        val capW = minOf(MAX_CAPTURE_WIDTH, view.width).coerceAtLeast(1)
+        val capH = (view.height.toFloat() * capW.toFloat() / view.width.toFloat()).roundToInt().coerceAtLeast(1)
+        val bmp = obtainReusableBitmap(capW, capH)
+
+        runCatching {
+            PixelCopy.request(
+                window,
+                srcRect,
+                bmp,
+                { copyResult ->
+                    try {
+                        if (copyResult == PixelCopy.SUCCESS) {
+                            analyzeBitmap(bmp)
+                        } else {
+                            NavNotificationBus.lastVisualDiag = "PC_ERR:$copyResult"
+                        }
+                    } finally {
+                        inFlight.set(false)
+                    }
+                },
+                handler,
+            )
+        }.onFailure { e ->
+            Log.w(TAG, "PixelCopy.request failed", e)
+            NavNotificationBus.lastVisualDiag = "PC_EX:${e.javaClass.simpleName}"
+            inFlight.set(false)
+        }
+    }
+
+    private fun analyzeBitmap(frame: Bitmap) {
+        try {
+            if (!running || !NavNotificationBus.isActive()) {
+                NavNotificationBus.lastVisualDiag = "IDLE"
+                return
+            }
+
+            val fw = frame.width
+            val fh = frame.height
+            if (fw <= 0 || fh <= 0 || frame.isRecycled) {
+                NavNotificationBus.lastVisualDiag = "NO_BMP"
+                return
+            }
+
+            val scanW = minOf(SCAN_WIDTH, fw).coerceAtLeast(1)
+            val scanH = (fh.toFloat() * scanW.toFloat() / fw.toFloat()).roundToInt().coerceAtLeast(1)
+
+            val scanBmp = Bitmap.createScaledBitmap(frame, scanW, scanH, true)
+            val scanPixels = IntArray(scanW * scanH)
+            scanBmp.getPixels(scanPixels, 0, scanW, 0, 0, scanW, scanH)
+            if (scanBmp !== frame && !scanBmp.isRecycled) {
+                scanBmp.recycle()
+            }
+
+            val banner = NavVisualBannerDetector.detectBlueBanner(scanPixels, scanW, scanH)
+            if (banner == null) {
+                consecutiveMisses++
+                if (consecutiveMisses >= 3) {
+                    lastActivePkg?.let { prevPkg ->
+                        NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+                    }
+                    lastActivePkg = null
+                    lastFingerprint = null
+                    lastBannerPixelSignature = null
+                }
+                NavNotificationBus.lastVisualDiag = "NO_BANNER"
+                return
+            }
+            consecutiveMisses = 0
+
+            val rawBannerCrop = cropNormalized(frame, banner.bounds)
+            if (rawBannerCrop == null) {
+                NavNotificationBus.lastVisualDiag = "NO_BANNER_CROP"
+                return
+            }
+
+            val rawW = rawBannerCrop.width
+            val rawH = rawBannerCrop.height
+            val rawPixels = IntArray(rawW * rawH)
+            rawBannerCrop.getPixels(rawPixels, 0, rawW, 0, 0, rawW, rawH)
+            val trimmed = NavVisualBannerDetector.trimBannerBounds(rawPixels, rawW, rawH)
+            if (trimmed == null) {
+                if (!rawBannerCrop.isRecycled) rawBannerCrop.recycle()
+                NavNotificationBus.lastVisualDiag = "NO_BANNER_TRIM"
+                return
+            }
+
+            val bannerCrop: Bitmap
+            val bannerPixels: IntArray
+            if (trimmed.left == 0 && trimmed.top == 0 && trimmed.right == rawW && trimmed.bottom == rawH) {
+                bannerCrop = rawBannerCrop
+                bannerPixels = rawPixels
+            } else {
+                bannerCrop = Bitmap.createBitmap(
+                    rawBannerCrop,
+                    trimmed.left,
+                    trimmed.top,
+                    trimmed.right - trimmed.left,
+                    trimmed.bottom - trimmed.top,
+                )
+                if (!rawBannerCrop.isRecycled) rawBannerCrop.recycle()
+                bannerPixels = IntArray(bannerCrop.width * bannerCrop.height)
+                bannerCrop.getPixels(bannerPixels, 0, bannerCrop.width, 0, 0, bannerCrop.width, bannerCrop.height)
+            }
+
+            var arrowCrop: Bitmap? = null
+            var textCrop: Bitmap? = null
+            var ocrInputBmp: Bitmap? = null
+            var arrowIconBitmap: Bitmap? = null
+            try {
+                val cw = bannerCrop.width
+                val ch = bannerCrop.height
+                val bannerSig = computeBannerPixelSignature(bannerPixels, cw, ch)
+                if (bannerSig == lastBannerPixelSignature && lastActivePkg != null) {
+                    return
+                }
+
+                val splitX = NavVisualBannerDetector.findArrowTextSplitX(bannerPixels, cw, ch)
+                    .coerceIn(4, (cw - 4).coerceAtLeast(4))
+                val vPad = (ch * 0.03f).roundToInt().coerceIn(0, (ch / 6).coerceAtLeast(0))
+                val textH = (ch - vPad * 2).coerceAtLeast(4)
+
+                arrowCrop = Bitmap.createBitmap(bannerCrop, 0, 0, splitX, ch)
+                textCrop = Bitmap.createBitmap(bannerCrop, splitX, vPad, (cw - splitX).coerceAtLeast(4), textH)
+
+                val aw = arrowCrop.width
+                val ah = arrowCrop.height
+                val aPixels = IntArray(aw * ah)
+                arrowCrop.getPixels(aPixels, 0, aw, 0, 0, aw, ah)
+                arrowIconBitmap = buildClusterArrowIcon(aPixels, aw, ah)
+                val arrowAnalysis = NavVisualBannerDetector.analyzeArrow(aPixels, aw, ah)
+
+                val ocrScale = when {
+                    textCrop.height < 48 -> 3
+                    textCrop.height < 96 -> 2
+                    else -> 1
+                }
+                val ocrBmp = if (ocrScale > 1) {
+                    Bitmap.createScaledBitmap(
+                        textCrop,
+                        (textCrop.width * ocrScale).coerceAtLeast(1),
+                        (textCrop.height * ocrScale).coerceAtLeast(1),
+                        true,
+                    ).also { ocrInputBmp = it }
+                } else {
+                    textCrop
+                }
+
+                val ocrClient = getOrCreateRecognizer()
+                val rawOcr = runCatching {
+                    val result = Tasks.await(
+                        ocrClient.process(InputImage.fromBitmap(ocrBmp, 0)),
+                        OCR_TIMEOUT_MS,
+                        TimeUnit.MILLISECONDS,
+                    )
+                    result.text
+                }.onFailure { e ->
+                    Log.w(TAG, "ML Kit OCR failed", e)
+                }.getOrNull().orEmpty()
+
+                val (cleanedTitle, cleanedRoad) = NavVisualBannerDetector.cleanBannerOcrText(rawOcr)
+                if (cleanedTitle.isBlank()) {
+                    lastBannerPixelSignature = null
+                    NavNotificationBus.lastVisualDiag = "OCR_EMPTY"
+                    arrowIconBitmap?.recycle()
+                    return
+                }
+
+                val pkg = NavNotificationBus.lastForegroundPackage?.takeIf { it.isNotBlank() }
+                    ?: DEFAULT_MOVILINK_PKG
+                val (resolvedCode, resolvedName) = resolvePackageVersion(pkg)
+                val rawSingleLine = rawOcr.replace(Regex("""\s+"""), " ").trim().takeIf { it.isNotBlank() }
+
+                val snapshot = NavNotificationSnapshot(
+                    packageName = pkg,
+                    appVersionCode = resolvedCode,
+                    appVersionName = resolvedName,
+                    notificationKey = "vis:$pkg",
+                    title = cleanedTitle,
+                    text = cleanedRoad,
+                    subText = null,
+                    bigText = rawSingleLine,
+                    isOngoing = true,
+                    iconHash = arrowAnalysis?.dHashHex,
+                    hasIcon = arrowAnalysis != null,
+                    postedAtMs = System.currentTimeMillis(),
+                    visualTurnHint = arrowAnalysis?.turnSpec,
+                )
+
+                val turnLabel = arrowAnalysis?.turnSpec?.debugLabel() ?: "-"
+                NavNotificationBus.lastVisualDiag = "OK:$turnLabel ${cleanedTitle.take(18)}"
+                lastBannerPixelSignature = bannerSig
+
+                val fingerprint = "$pkg|$cleanedTitle|$cleanedRoad|${arrowAnalysis?.dHashHex}|${arrowAnalysis?.turnSpec}"
+                if (fingerprint == lastFingerprint) {
+                    arrowIconBitmap?.recycle()
+                    return
+                }
+
+                val prevPkg = lastActivePkg
+                if (prevPkg != null && prevPkg != pkg) {
+                    NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+                }
+                lastActivePkg = pkg
+                lastFingerprint = fingerprint
+
+                if (NavNotificationBus.hasListeners()) {
+                    NavNotificationBus.dispatchPosted(snapshot, arrowIconBitmap)
+                } else {
+                    NavNotificationBus.recordStandaloneSampleIfNeeded(context, snapshot)
+                    arrowIconBitmap?.recycle()
+                }
+            } finally {
+                if (ocrInputBmp != null && !ocrInputBmp!!.isRecycled) ocrInputBmp!!.recycle()
+                if (arrowCrop != null && !arrowCrop.isRecycled) arrowCrop.recycle()
+                if (textCrop != null && !textCrop.isRecycled) textCrop.recycle()
+                if (!bannerCrop.isRecycled) bannerCrop.recycle()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "analyzeBitmap failed", t)
+            NavNotificationBus.lastVisualDiag = "ERR:${t.javaClass.simpleName}"
+        }
+    }
+
+    private fun cropNormalized(src: Bitmap, rect: NormalizedRect): Bitmap? {
+        val w = src.width
+        val h = src.height
+        val x = (rect.left * w).roundToInt().coerceIn(0, (w - 1).coerceAtLeast(0))
+        val y = (rect.top * h).roundToInt().coerceIn(0, (h - 1).coerceAtLeast(0))
+        val r = (rect.right * w).roundToInt().coerceIn(x + 1, w)
+        val b = (rect.bottom * h).roundToInt().coerceIn(y + 1, h)
+        val cw = r - x
+        val ch = b - y
+        if (cw < 4 || ch < 4) return null
+        return Bitmap.createBitmap(src, x, y, cw, ch)
+    }
+
+    private fun computeBannerPixelSignature(pixels: IntArray, width: Int, height: Int): Long {
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        val prime = 1099511628211L
+        hash = (hash xor width.toLong()) * prime
+        hash = (hash xor height.toLong()) * prime
+        var y = 0
+        while (y < height) {
+            val rowOffset = y * width
+            var x = 0
+            while (x < width) {
+                val px = pixels[rowOffset + x]
+                val bucket = when {
+                    NavVisualBannerDetector.isBannerWhite(px) -> 2L
+                    NavVisualBannerDetector.isGuidanceBlue(px) -> 1L
+                    else -> 0L
+                }
+                hash = (hash xor bucket) * prime
+                x += 2
+            }
+            y += 2
+        }
+        return hash
+    }
+
+    private fun buildClusterArrowIcon(pixels: IntArray, width: Int, height: Int): Bitmap? {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                if (NavVisualBannerDetector.isBannerWhite(pixels[rowOffset + x])) {
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (maxX < minX || maxY < minY) return null
+
+        val expMinX = (minX - 1).coerceAtLeast(0)
+        val expMinY = (minY - 1).coerceAtLeast(0)
+        val expMaxX = (maxX + 1).coerceAtMost(width - 1)
+        val expMaxY = (maxY + 1).coerceAtMost(height - 1)
+
+        val tw = expMaxX - expMinX + 1
+        val th = expMaxY - expMinY + 1
+        val tightPixels = IntArray(tw * th)
+        for (ry in 0 until th) {
+            val srcOffset = (expMinY + ry) * width + expMinX
+            val dstOffset = ry * tw
+            for (rx in 0 until tw) {
+                val px = pixels[srcOffset + rx]
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                val minC = minOf(r, g, b)
+                val alpha = ((minC - 85) * 255 / (215 - 85)).coerceIn(0, 255)
+                tightPixels[dstOffset + rx] = if (alpha > 0) {
+                    Color.argb(alpha, 255, 255, 255)
+                } else {
+                    Color.TRANSPARENT
+                }
+            }
+        }
+
+        val cropped = Bitmap.createBitmap(tightPixels, tw, th, Bitmap.Config.ARGB_8888)
+        val targetSize = 100
+        val innerMax = 72f
+        val scale = minOf(innerMax / tw.toFloat(), innerMax / th.toFloat())
+        val drawW = (tw * scale).roundToInt().coerceIn(1, targetSize)
+        val drawH = (th * scale).roundToInt().coerceIn(1, targetSize)
+        val left = (targetSize - drawW) * 0.5f
+        val top = (targetSize - drawH) * 0.5f
+
+        val out = Bitmap.createBitmap(targetSize, targetSize, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(cropped, null, RectF(left, top, left + drawW, top + drawH), paint)
+        cropped.recycle()
+        return out
+    }
+
+    private fun resolvePackageVersion(packageName: String): Pair<Long?, String?> {
+        versionCache[packageName]?.let { return it }
+        val info = runCatching {
+            val pi = context.packageManager.getPackageInfo(packageName, 0)
+            pi.longVersionCode to pi.versionName
+        }.getOrDefault(null to null)
+        versionCache[packageName] = info
+        return info
+    }
+}

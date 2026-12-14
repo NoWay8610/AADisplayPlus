@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Process
 import com.google.android.material.color.DynamicColors
 import com.topjohnwu.superuser.Shell
+import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.XposedConfigSync
 import io.github.nitsuya.aa.display.util.tryOrNull
@@ -36,9 +37,16 @@ class Application: android.app.Application() {
     override fun onCreate() {
         super.onCreate()
         migrateScreenOffDefault(this)
+        initNavBusConfig(this)
         ModuleResourceBridge.bind(applicationInfo)
         DynamicColors.applyToActivitiesIfAvailable(this)
         XposedConfigSync.init(this)
+    }
+
+    private fun initNavBusConfig(context: Context) {
+        val prefs = context.getSharedPreferences(AADisplayConfig.ConfigName, Context.MODE_PRIVATE)
+        NavNotificationBus.relayEnabled = AADisplayConfig.CarNavClusterEnabled.get(prefs)
+        NavNotificationBus.captureEnabled = AADisplayConfig.CarNavCaptureEnabled.get(prefs)
     }
 
     override fun attachBaseContext(base: Context?) {

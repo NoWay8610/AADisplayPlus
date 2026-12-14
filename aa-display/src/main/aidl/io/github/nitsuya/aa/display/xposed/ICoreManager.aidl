@@ -40,4 +40,5 @@ interface ICoreManager {
 
     boolean updateCarLocation(in Location location, long staleTimeoutMs);
     void clearCarLocation();
+    boolean setDisplayImePolicy(int imePolicy);
 }

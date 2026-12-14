@@ -1,6 +1,7 @@
 package io.github.nitsuya.aa.display.util
 
 import android.content.SharedPreferences
+import io.github.nitsuya.aa.display.nav.NavClusterCommandPolicy
 import java.io.StringReader
 import java.util.*
 import kotlin.streams.toList
@@ -35,6 +36,11 @@ sealed class AADisplayConfig<T>(val key: String) {
     object CarGpsStaleTimeoutSec: IntConfig("CarGpsStaleTimeoutSec", CarGpsPolicy.DEFAULT_STALE_TIMEOUT_SEC)
     object GpsDebugBarEnabled: BooleanConfig("GpsDebugBarEnabled", false)
     object GpsDebugBarPosition: StringConfig("GpsDebugBarPosition", "top")
+    object CarNavClusterEnabled: BooleanConfig("CarNavClusterEnabled", false)
+    object CarNavCaptureEnabled: BooleanConfig("CarNavCaptureEnabled", false)
+    object CarNavDebugEnabled: BooleanConfig("CarNavDebugEnabled", false)
+    object CarNavPollIntervalMs: IntConfig("CarNavPollIntervalMs", NavClusterCommandPolicy.DEFAULT_POLL_INTERVAL_MS.toInt())
+    object CarNavCustomBitmapEnabled: BooleanConfig("CarNavCustomBitmapEnabled", false)
     object VoiceAssistShell: StringConfig("VoiceAssistShell", null)
     object CreateVirtualDisplayBefore: ArrayStringConfig("CreateVirtualDisplayBefore")
     object DestroyVirtualDisplayAfter: ArrayStringConfig("DestroyVirtualDisplayAfter")

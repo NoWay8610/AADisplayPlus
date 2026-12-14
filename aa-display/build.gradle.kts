@@ -225,4 +225,7 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-ktx:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-livedata-ktx:$lifecycleVersion")
     implementation("androidx.lifecycle:lifecycle-common-java8:$lifecycleVersion")
+
+    // On-device bundled Japanese OCR for SurfaceView/canvas-rendered nav apps
+    implementation("com.google.mlkit:text-recognition-japanese:16.0.1")
 }

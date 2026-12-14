@@ -213,6 +213,66 @@
     </PreferenceCategory>
 
     <PreferenceCategory
+        app:key="CategoryCarNav"
+        app:title="@string/pref_category_car_nav_title"
+        app:iconSpaceReserved="false">
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="CarNavClusterEnabled"
+            app:title="@string/pref_car_nav_cluster_enabled_title"
+            app:summary="@string/pref_car_nav_cluster_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="CarNavCaptureEnabled"
+            app:title="@string/pref_car_nav_capture_enabled_title"
+            app:summary="@string/pref_car_nav_capture_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="CarNavDebugEnabled"
+            app:title="@string/pref_car_nav_debug_enabled_title"
+            app:summary="@string/pref_car_nav_debug_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            android:inputType="number"
+            app:defaultValue="500"
+            app:key="CarNavPollIntervalMs"
+            app:title="@string/pref_car_nav_poll_interval_ms_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="CarNavCustomBitmapEnabled"
+            app:title="@string/pref_car_nav_custom_bitmap_enabled_title"
+            app:summary="@string/pref_car_nav_custom_bitmap_enabled_summary_unregistered"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="CarNavCustomBitmapImage"
+            app:title="@string/pref_car_nav_custom_bitmap_image_title"
+            app:summary="@string/pref_car_nav_custom_bitmap_image_summary_empty"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="CarNavProfileManager"
+            app:title="@string/pref_car_nav_profile_manager_title"
+            app:summary="@string/pref_car_nav_profile_manager_summary"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="CarNavAccessibilityAccess"
+            app:title="@string/pref_car_nav_accessibility_access_title"
+            app:iconSpaceReserved="false"/>
+
+    </PreferenceCategory>
+
+    <PreferenceCategory
         app:key="CategoryShell"
         app:title="@string/pref_category_shell_title"
         app:iconSpaceReserved="false">
