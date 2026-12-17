@@ -1,24 +1,5 @@
 [
   {
-    "id": "builtin_google_maps",
-    "packageName": "com.google.android.apps.maps",
-    "displayName": "Google マップ",
-    "source": "builtin",
-    "enabled": true,
-    "minVersionCode": null,
-    "maxVersionCode": null,
-    "exactVersionName": null,
-    "forwardCustomImage": true,
-    "distanceFields": ["title", "text", "subText", "bigText"],
-    "roadFields": ["text", "title", "bigText", "subText"],
-    "turnFields": ["title", "text", "bigText", "subText"],
-    "keywordRules": [
-      {"keyword": "出口", "type": "OFF_RAMP", "side": "UNSPECIFIED"},
-      {"keyword": "ランプ", "type": "ON_RAMP", "side": "UNSPECIFIED"}
-    ],
-    "iconHashMap": {}
-  },
-  {
     "id": "builtin_movilink",
     "packageName": "jp.co.toyotaconnected.tlbsapp",
     "displayName": "MoviLink",
@@ -36,7 +17,20 @@
       {"keyword": "IC出口", "type": "OFF_RAMP", "side": "UNSPECIFIED"},
       {"keyword": "JCT", "type": "FORK", "side": "UNSPECIFIED"}
     ],
-    "iconHashMap": {}
+    "iconHashMap": {
+      "2020202020200020": {"type": "STRAIGHT", "side": "UNSPECIFIED"},
+      "4040404040400020": {"type": "STRAIGHT", "side": "UNSPECIFIED"},
+      "0000000000028002": {"type": "TURN", "side": "LEFT"},
+      "0202020202820080": {"type": "TURN", "side": "RIGHT"},
+      "0101010101818040": {"type": "TURN", "side": "RIGHT"},
+      "0000000080200808": {"type": "SLIGHT_TURN", "side": "LEFT"},
+      "0404040408200080": {"type": "SLIGHT_TURN", "side": "RIGHT"},
+      "0202020208200000": {"type": "SLIGHT_TURN", "side": "RIGHT"},
+      "0000000080420804": {"type": "FORK", "side": "LEFT"},
+      "0000008080200804": {"type": "FORK", "side": "LEFT"},
+      "0000004010084010": {"type": "MERGE", "side": "LEFT"},
+      "0000004010104008": {"type": "MERGE", "side": "LEFT"}
+    }
   },
   {
     "id": "builtin_yahoo_carnavi",
@@ -58,22 +52,6 @@
     "id": "builtin_carnavitime",
     "packageName": "com.navitime.local.carnavitime",
     "displayName": "カーナビタイム",
-    "source": "builtin",
-    "enabled": true,
-    "minVersionCode": null,
-    "maxVersionCode": null,
-    "exactVersionName": null,
-    "forwardCustomImage": true,
-    "distanceFields": ["title", "text", "bigText", "subText"],
-    "roadFields": ["text", "title", "bigText", "subText"],
-    "turnFields": ["title", "text", "bigText", "subText"],
-    "keywordRules": [],
-    "iconHashMap": {}
-  },
-  {
-    "id": "builtin_cocchi",
-    "packageName": "jp.pioneer.cocchi",
-    "displayName": "COCCHi",
     "source": "builtin",
     "enabled": true,
     "minVersionCode": null,

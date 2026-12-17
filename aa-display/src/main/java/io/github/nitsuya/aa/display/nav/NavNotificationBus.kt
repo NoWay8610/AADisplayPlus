@@ -3,6 +3,7 @@ package io.github.nitsuya.aa.display.nav
 import android.content.Context
 import android.graphics.Bitmap
 import android.view.Display
+import java.util.Locale
 import java.util.concurrent.CopyOnWriteArraySet
 
 object NavNotificationBus {
@@ -68,6 +69,7 @@ object NavNotificationBus {
 
     fun recordStandaloneSampleIfNeeded(context: Context, snapshot: NavNotificationSnapshot) {
         if (!captureEnabled || listeners.isNotEmpty()) return
+        if (NavExcludedPackages.isExcluded(snapshot.packageName)) return
         val profile = NavProfileStore.resolveProfile(
             context = context,
             packageName = snapshot.packageName,
@@ -76,24 +78,51 @@ object NavNotificationBus {
         )
         val parsed = NavNotificationParser.parse(snapshot, profile)
         if (profile != null || parsed != null || NavNotificationParser.looksLikeNavigationNotification(snapshot)) {
-            val summary = parsed?.let {
-                "${it.turnDebugLabel()} (${it.turnType.name}/${it.turnSide.name}) ${it.distanceMeters}m ${it.roadName}"
-            }
-            NavProfileStore.recordSample(
-                context,
-                NavCapturedSample(
-                    timestampMs = snapshot.postedAtMs,
-                    packageName = snapshot.packageName,
-                    versionCode = snapshot.appVersionCode,
-                    versionName = snapshot.appVersionName,
-                    title = snapshot.title,
-                    text = snapshot.text,
-                    subText = snapshot.subText,
-                    bigText = snapshot.bigText,
-                    iconHash = snapshot.iconHash,
-                    parsedSummary = summary,
-                ),
-            )
+            recordSampleFromSnapshot(context, snapshot, parsed)
+        }
+    }
+
+    fun recordSampleFromSnapshot(
+        context: Context,
+        snapshot: NavNotificationSnapshot,
+        parsed: NavParsedGuidance?,
+    ) {
+        if (NavExcludedPackages.isExcluded(snapshot.packageName)) return
+        val summary = parsed?.let {
+            "${it.turnDebugLabel()} (${it.turnType.name}/${it.turnSide.name}) ${it.distanceMeters}m ${it.roadName}"
+        }
+        val boundsText = snapshot.visualBannerBounds?.let { b ->
+            String.format(Locale.US, "%.3f,%.3f,%.3f,%.3f", b.left, b.top, b.right, b.bottom)
+        }
+        NavProfileStore.recordSample(
+            context,
+            NavCapturedSample(
+                timestampMs = snapshot.postedAtMs,
+                packageName = snapshot.packageName,
+                versionCode = snapshot.appVersionCode,
+                versionName = snapshot.appVersionName,
+                title = snapshot.title,
+                text = snapshot.text,
+                subText = snapshot.subText,
+                bigText = snapshot.bigText,
+                iconHash = snapshot.iconHash,
+                parsedSummary = summary,
+                source = snapshot.captureSource,
+                visualTurnType = snapshot.visualTurnHint?.type?.name,
+                visualTurnSide = snapshot.visualTurnHint?.side?.name,
+                matchedBy = parsed?.matchedBy,
+                parsedTurnType = parsed?.turnType?.name,
+                parsedTurnSide = parsed?.turnSide?.name,
+                parsedDistanceMeters = parsed?.distanceMeters,
+                parsedRoadName = parsed?.roadName,
+                bannerBounds = boundsText,
+                arrowSplitRatio = snapshot.visualSplitRatio,
+            ),
+        )
+        val iconHash = snapshot.iconHash
+        val previewBase64 = snapshot.iconPreviewPngBase64
+        if (!iconHash.isNullOrBlank() && !previewBase64.isNullOrBlank()) {
+            NavProfileStore.recordIconPreview(context, iconHash, previewBase64)
         }
     }
 }

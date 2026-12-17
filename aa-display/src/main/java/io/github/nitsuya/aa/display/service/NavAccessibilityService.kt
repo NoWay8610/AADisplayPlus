@@ -15,6 +15,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import io.github.nitsuya.aa.display.BuildConfig
 import io.github.nitsuya.aa.display.nav.NavCapturedSample
+import io.github.nitsuya.aa.display.nav.NavExcludedPackages
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.nav.NavProfileStore
 import io.github.nitsuya.aa.display.nav.NavUiNodeExtractor
@@ -60,7 +61,7 @@ class NavAccessibilityService : AccessibilityService() {
         BuildConfig.APPLICATION_ID,
         "com.google.android.projection.gearhead",
         "com.android.systemui",
-    )
+    ) + NavExcludedPackages.PACKAGES
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -195,6 +196,9 @@ class NavAccessibilityService : AccessibilityService() {
 
         if (activeRoot == null || pkg == null) {
             val firstPkg = candidateRoots.firstOrNull()?.packageName?.toString()
+            if (NavExcludedPackages.isExcluded(firstPkg)) {
+                NavNotificationBus.lastForegroundPackage = firstPkg
+            }
             NavNotificationBus.lastAccessibilityDiag =
                 "VD:$vdId DISP:$dispIds IGN:${firstPkg?.substringAfterLast('.') ?: "-"}"
             notifyRemovedIfNeeded(firstPkg ?: "")

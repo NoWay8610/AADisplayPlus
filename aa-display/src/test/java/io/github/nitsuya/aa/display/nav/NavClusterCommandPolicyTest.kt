@@ -92,13 +92,25 @@ class NavClusterCommandPolicyTest {
         assertEquals("鷹野五丁目", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁", 710)))
         assertEquals("鷹野五丁目", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁目", 660)))
 
-        // 3 consecutive frames commits the change
+        // 6 consecutive drop frames commits the change
         assertEquals("鷹野五丁目", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁", 590)))
         assertEquals("鷹野五丁目", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁", 550)))
+        assertEquals("鷹野五丁目", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁", 535)))
+        assertEquals("鷹野五丁目", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁", 530)))
+        assertEquals("鷹野五丁目", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁", 525)))
         assertEquals("鷹野五丁", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁", 520)))
 
         // Longer read upgrades immediately
         assertEquals("鷹野五丁目", stabilizer.stabilize(sampleGuidance(NavTurnType.TURN, NavTurnSide.RIGHT, "鷹野五丁目", 480)))
+
+        // Internal 1-char restoration ("宝町C" -> "宝町IC") upgrades immediately and resists alternating drop flicker
+        assertEquals("宝町C", stabilizer.stabilize(sampleGuidance(NavTurnType.OFF_RAMP, NavTurnSide.LEFT, "宝町C", 400)))
+        assertEquals("宝町IC", stabilizer.stabilize(sampleGuidance(NavTurnType.OFF_RAMP, NavTurnSide.LEFT, "宝町IC", 380)))
+        for (d in listOf(360, 340, 320, 300, 280)) {
+            assertEquals("宝町IC", stabilizer.stabilize(sampleGuidance(NavTurnType.OFF_RAMP, NavTurnSide.LEFT, "宝町C", d)))
+        }
+        assertEquals("宝町IC", stabilizer.stabilize(sampleGuidance(NavTurnType.OFF_RAMP, NavTurnSide.LEFT, "宝町IC", 260)))
+        assertEquals("宝町IC", stabilizer.stabilize(sampleGuidance(NavTurnType.OFF_RAMP, NavTurnSide.LEFT, "宝町C", 240)))
 
         // Transition to unnamed intersection clears immediately
         assertEquals("", stabilizer.stabilize(sampleGuidance(NavTurnType.SLIGHT_TURN, NavTurnSide.LEFT, "", 100)))

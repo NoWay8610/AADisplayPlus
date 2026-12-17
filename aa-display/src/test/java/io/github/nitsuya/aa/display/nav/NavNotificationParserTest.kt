@@ -250,6 +250,7 @@ class NavNotificationParserTest {
             "110m" to "110m その先T",
             "30 m" to "30 m その先1",
             "50 m" to "50 m その先|",
+            "150 m" to "150 m その先す",
         )
         for ((title, bigText) in cases) {
             val parsed = NavNotificationParser.parse(
@@ -274,5 +275,230 @@ class NavNotificationParserTest {
             profile = null,
         )!!
         assertEquals("川口JCT", withRoad.roadName)
+
+        val withPrefixArtifactAndRoad = NavNotificationParser.parse(
+            snapshot(
+                pkg = "jp.co.toyotaconnected.tlbsapp",
+                title = "100 m",
+                text = null,
+                bigText = "100 m その先 Y 川口JCT",
+            ),
+            profile = null,
+        )!!
+        assertEquals("川口JCT", withPrefixArtifactAndRoad.roadName)
+    }
+
+    @Test
+    fun matchesIconHashWithinHammingToleranceAndRejectsAmbiguousTies() {
+        assertEquals(0, NavNotificationParser.hammingDistanceHex64("0000000000000000", "0000000000000000"))
+        assertEquals(2, NavNotificationParser.hammingDistanceHex64("0000000000000000", "0000000000000003"))
+        assertNull(NavNotificationParser.hammingDistanceHex64("short", "0000000000000000"))
+
+        val profile = NavProfile(
+            id = "p_near",
+            packageName = "jp.co.toyotaconnected.tlbsapp",
+            displayName = "MoviLink",
+            source = NavProfile.SOURCE_CAPTURED,
+            iconHashMap = mapOf(
+                "0000000000000000" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.LEFT),
+            ),
+        )
+
+        // Exact match
+        val exact = NavNotificationParser.parse(
+            snapshot(
+                pkg = "jp.co.toyotaconnected.tlbsapp",
+                title = "200m",
+                text = "環状七号線",
+                iconHash = "0000000000000000",
+            ),
+            profile = profile,
+        )!!
+        assertEquals("iconHash", exact.matchedBy)
+        assertEquals(NavTurnType.TURN, exact.turnType)
+        assertEquals(NavTurnSide.LEFT, exact.turnSide)
+
+        // Near match (Hamming distance = 3 <= 4)
+        val near = NavNotificationParser.parse(
+            snapshot(
+                pkg = "jp.co.toyotaconnected.tlbsapp",
+                title = "200m",
+                text = "環状七号線",
+                iconHash = "0000000000000007",
+            ),
+            profile = profile,
+        )!!
+        assertEquals("iconHashNear:3", near.matchedBy)
+        assertEquals(NavTurnType.TURN, near.turnType)
+        assertEquals(NavTurnSide.LEFT, near.turnSide)
+
+        // Too far (Hamming distance = 5 > 4) falls back to distanceOnly/text/visual
+        val far = NavNotificationParser.parse(
+            snapshot(
+                pkg = "jp.co.toyotaconnected.tlbsapp",
+                title = "200m",
+                text = "環状七号線",
+                iconHash = "000000000000001f",
+            ),
+            profile = profile,
+        )!!
+        assertEquals("distanceOnly", far.matchedBy)
+        assertEquals(NavTurnType.UNKNOWN, far.turnType)
+
+        // Tied distance with conflicting turn specs fails closed
+        val tiedMap = mapOf(
+            "0000000000000001" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.LEFT),
+            "0000000000000002" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.RIGHT),
+        )
+        assertNull(NavNotificationParser.matchIconHash("0000000000000000", tiedMap))
+    }
+
+    @Test
+    fun resolvesRealMovilinkIconHashesEvenWithJctRoadNameOrNearDrift() {
+        val movilinkProfile = NavProfile(
+            id = "builtin_movilink",
+            packageName = "jp.co.toyotaconnected.tlbsapp",
+            displayName = "MoviLink",
+            source = NavProfile.SOURCE_BUILTIN,
+            distanceFields = listOf("title", "text", "bigText", "subText"),
+            roadFields = listOf("text", "bigText", "title", "subText"),
+            turnFields = listOf("title", "text", "bigText", "subText"),
+            keywordRules = listOf(
+                NavKeywordRule("IC入口", NavTurnType.ON_RAMP, NavTurnSide.UNSPECIFIED),
+                NavKeywordRule("IC出口", NavTurnType.OFF_RAMP, NavTurnSide.UNSPECIFIED),
+                NavKeywordRule("JCT", NavTurnType.FORK, NavTurnSide.UNSPECIFIED),
+            ),
+            iconHashMap = mapOf(
+                "2020202020200020" to NavTurnSpec(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED),
+                "0404040408200080" to NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
+                "0000000080420804" to NavTurnSpec(NavTurnType.FORK, NavTurnSide.LEFT),
+            ),
+        )
+
+        for (straightHash in listOf("2020202020200020", "2020202020208020", "2020202020200040")) {
+            val parsed = NavNotificationParser.parse(
+                snapshot(
+                    pkg = "jp.co.toyotaconnected.tlbsapp",
+                    title = "20 km",
+                    text = "久喜白岡JCT",
+                    bigText = "20 km 久喜白岡JCT",
+                    iconHash = straightHash,
+                ),
+                profile = movilinkProfile,
+            )!!
+            assertEquals("Hash $straightHash should resolve to STRAIGHT", NavTurnType.STRAIGHT, parsed.turnType)
+            assertEquals(NavTurnSide.UNSPECIFIED, parsed.turnSide)
+            assertEquals("久喜白岡JCT", parsed.roadName)
+        }
+
+        val slightRight = NavNotificationParser.parse(
+            snapshot(
+                pkg = "jp.co.toyotaconnected.tlbsapp",
+                title = "60 m",
+                text = null,
+                bigText = "60 m その先1",
+                iconHash = "0404040408200080",
+            ),
+            profile = movilinkProfile,
+        )!!
+        assertEquals(NavTurnType.SLIGHT_TURN, slightRight.turnType)
+        assertEquals(NavTurnSide.RIGHT, slightRight.turnSide)
+        assertEquals("iconHash", slightRight.matchedBy)
+
+        val forkLeft = NavNotificationParser.parse(
+            snapshot(
+                pkg = "jp.co.toyotaconnected.tlbsapp",
+                title = "100 m",
+                text = "川口JCT",
+                bigText = "100 m その先 Y 川口JCT",
+                iconHash = "0000000080420804",
+            ),
+            profile = movilinkProfile,
+        )!!
+        assertEquals(NavTurnType.FORK, forkLeft.turnType)
+        assertEquals(NavTurnSide.LEFT, forkLeft.turnSide)
+        assertEquals("iconHash", forkLeft.matchedBy)
+        assertEquals("川口JCT", forkLeft.roadName)
+    }
+
+    @Test
+    fun normalizesOcrDistanceZeroAndMissingIcCharacter() {
+        val distOm = NavNotificationParser.parseDistance("Om")!!
+        assertEquals(0, distOm.distanceMeters)
+        assertEquals(NavDistanceUnit.METERS, distOm.unit)
+
+        val dist1O0 = NavNotificationParser.parseDistance("1O0 m")!!
+        assertEquals(100, dist1O0.distanceMeters)
+
+        assertEquals("0m" to null, NavVisualBannerDetector.cleanBannerOcrText("Om"))
+        assertEquals("0 m" to "台場", NavVisualBannerDetector.cleanBannerOcrText("O m 台場"))
+        assertEquals("150 m" to "宝町IC", NavVisualBannerDetector.cleanBannerOcrText("150 m\n宝町C"))
+
+        val omParsed = NavNotificationParser.parse(
+            snapshot(
+                pkg = "jp.co.toyotaconnected.tlbsapp",
+                title = "Om",
+                text = null,
+                bigText = "Om",
+            ),
+            profile = null,
+        )!!
+        assertEquals(0, omParsed.distanceMeters)
+        assertEquals("", omParsed.roadName)
+
+        val omWithRoad = NavNotificationParser.parse(
+            snapshot(
+                pkg = "jp.co.toyotaconnected.tlbsapp",
+                title = "O m 台場",
+                text = null,
+                bigText = "O m 台場",
+            ),
+            profile = null,
+        )!!
+        assertEquals(0, omWithRoad.distanceMeters)
+        assertEquals("台場", omWithRoad.roadName)
+
+        val icCases = listOf(
+            "100 m 宝町C" to "宝町IC",
+            "200 m 宝町|C" to "宝町IC",
+            "300 m 台場C出口" to "台場IC出口",
+            "100 m 川口JCT" to "川口JCT",
+        )
+        for ((bigText, expectedRoad) in icCases) {
+            val parsed = NavNotificationParser.parse(
+                snapshot(
+                    pkg = "jp.co.toyotaconnected.tlbsapp",
+                    title = "100 m",
+                    text = null,
+                    bigText = bigText,
+                ),
+                profile = null,
+            )!!
+            assertEquals("Road mismatch for $bigText", expectedRoad, parsed.roadName)
+        }
+    }
+
+    @Test
+    fun allExpandedMovilinkHashesResolveUnambiguously() {
+        val iconMap = mapOf(
+            "2020202020200020" to NavTurnSpec(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED),
+            "4040404040400020" to NavTurnSpec(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED),
+            "0000000000028002" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.LEFT),
+            "0202020202820080" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.RIGHT),
+            "0101010101818040" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.RIGHT),
+            "0000000080200808" to NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.LEFT),
+            "0404040408200080" to NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
+            "0202020208200000" to NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
+            "0000000080420804" to NavTurnSpec(NavTurnType.FORK, NavTurnSide.LEFT),
+            "0000008080200804" to NavTurnSpec(NavTurnType.FORK, NavTurnSide.LEFT),
+            "0000004010084010" to NavTurnSpec(NavTurnType.MERGE, NavTurnSide.LEFT),
+            "0000004010104008" to NavTurnSpec(NavTurnType.MERGE, NavTurnSide.LEFT),
+        )
+        for ((hash, expected) in iconMap) {
+            val matched = NavNotificationParser.matchIconHash(hash, iconMap)
+            assertNotNull("Hash $hash failed to match cleanly", matched)
+            assertEquals(expected, matched!!.first)
+            assertEquals(0, matched.second)
+        }
     }
 }

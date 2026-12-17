@@ -20,7 +20,10 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.TextRecognizer
 import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import io.github.nitsuya.aa.display.nav.NavCaptureSource
 import io.github.nitsuya.aa.display.nav.NavClusterCommandPolicy
+import io.github.nitsuya.aa.display.nav.NavExcludedPackages
+import io.github.nitsuya.aa.display.nav.NavIconHasher
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.nav.NavNotificationSnapshot
 import io.github.nitsuya.aa.display.nav.NavVisualBannerDetector
@@ -160,6 +163,10 @@ class NavVisualScreenAnalyzer(
             NavNotificationBus.lastVisualDiag = "IDLE"
             return
         }
+        if (NavExcludedPackages.isExcluded(NavNotificationBus.lastForegroundPackage)) {
+            clearExcludedVisualState()
+            return
+        }
         val nowElapsed = SystemClock.elapsedRealtime()
         if (nowElapsed - NavNotificationBus.lastAccessibilityDispatchElapsedMs < ACCESSIBILITY_SUPPRESS_MS) {
             NavNotificationBus.lastVisualDiag = "ACC_OK"
@@ -208,10 +215,26 @@ class NavVisualScreenAnalyzer(
         }
     }
 
+    private fun clearExcludedVisualState() {
+        val prevPkg = lastActivePkg
+        lastActivePkg = null
+        lastFingerprint = null
+        lastBannerPixelSignature = null
+        consecutiveMisses = 0
+        NavNotificationBus.lastVisualDiag = "EXCLUDED"
+        if (prevPkg != null) {
+            NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+        }
+    }
+
     private fun analyzeBitmap(frame: Bitmap) {
         try {
             if (!running || !NavNotificationBus.isActive()) {
                 NavNotificationBus.lastVisualDiag = "IDLE"
+                return
+            }
+            if (NavExcludedPackages.isExcluded(NavNotificationBus.lastForegroundPackage)) {
+                clearExcludedVisualState()
                 return
             }
 
@@ -348,8 +371,18 @@ class NavVisualScreenAnalyzer(
 
                 val pkg = NavNotificationBus.lastForegroundPackage?.takeIf { it.isNotBlank() }
                     ?: DEFAULT_MOVILINK_PKG
+                if (NavExcludedPackages.isExcluded(pkg)) {
+                    clearExcludedVisualState()
+                    arrowIconBitmap?.recycle()
+                    return
+                }
                 val (resolvedCode, resolvedName) = resolvePackageVersion(pkg)
                 val rawSingleLine = rawOcr.replace(Regex("""\s+"""), " ").trim().takeIf { it.isNotBlank() }
+                val previewBase64 = if (NavNotificationBus.captureEnabled && arrowIconBitmap != null) {
+                    NavIconHasher.encodePreviewPngBase64(arrowIconBitmap)
+                } else {
+                    null
+                }
 
                 val snapshot = NavNotificationSnapshot(
                     packageName = pkg,
@@ -365,6 +398,10 @@ class NavVisualScreenAnalyzer(
                     hasIcon = arrowAnalysis != null,
                     postedAtMs = System.currentTimeMillis(),
                     visualTurnHint = arrowAnalysis?.turnSpec,
+                    captureSource = NavCaptureSource.VISUAL,
+                    visualBannerBounds = banner.bounds,
+                    visualSplitRatio = splitX.toFloat() / cw.toFloat(),
+                    iconPreviewPngBase64 = previewBase64,
                 )
 
                 val turnLabel = arrowAnalysis?.turnSpec?.debugLabel() ?: "-"

@@ -17,31 +17,31 @@ class NavAllowlistPolicyTest {
 
     @Test
     fun appendsPackageToAa18Allowlist() {
-        val updated = NavAllowlistPolicy.appendPackageIfAllowlist(aa18Allowlist, "com.aadisplay101.app")
-        assertEquals("$aa18Allowlist,com.aadisplay101.app", updated)
+        val updated = NavAllowlistPolicy.appendPackageIfAllowlist(aa18Allowlist, "com.aadisplayplus.app")
+        assertEquals("$aa18Allowlist,com.aadisplayplus.app", updated)
     }
 
     @Test
     fun returnsNullWhenPackageAlreadyPresentWithOrWithoutVersion() {
         assertNull(
             NavAllowlistPolicy.appendPackageIfAllowlist(
-                "$aa18Allowlist,com.aadisplay101.app",
-                "com.aadisplay101.app",
+                "$aa18Allowlist,com.aadisplayplus.app",
+                "com.aadisplayplus.app",
             )
         )
         assertNull(
             NavAllowlistPolicy.appendPackageIfAllowlist(
-                "$aa18Allowlist,com.aadisplay101.app:100",
-                "com.aadisplay101.app",
+                "$aa18Allowlist,com.aadisplayplus.app:100",
+                "com.aadisplayplus.app",
             )
         )
     }
 
     @Test
     fun returnsNullForEmptyOrBlankDenylistDefault() {
-        assertNull(NavAllowlistPolicy.appendPackageIfAllowlist("", "com.aadisplay101.app"))
-        assertNull(NavAllowlistPolicy.appendPackageIfAllowlist("   ", "com.aadisplay101.app"))
-        assertNull(NavAllowlistPolicy.appendPackageIfAllowlist(null, "com.aadisplay101.app"))
+        assertNull(NavAllowlistPolicy.appendPackageIfAllowlist("", "com.aadisplayplus.app"))
+        assertNull(NavAllowlistPolicy.appendPackageIfAllowlist("   ", "com.aadisplayplus.app"))
+        assertNull(NavAllowlistPolicy.appendPackageIfAllowlist(null, "com.aadisplayplus.app"))
     }
 
     @Test
@@ -49,7 +49,7 @@ class NavAllowlistPolicyTest {
         assertNull(
             NavAllowlistPolicy.appendPackageIfAllowlist(
                 "com.some.blocked.app,com.another.blocked.app",
-                "com.aadisplay101.app",
+                "com.aadisplayplus.app",
             )
         )
     }

@@ -124,6 +124,7 @@ object NavUiNodeExtractor {
             iconHash = null,
             hasIcon = false,
             postedAtMs = postedAtMs,
+            captureSource = NavCaptureSource.ACCESSIBILITY,
         )
     }
 }

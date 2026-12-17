@@ -5,6 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
+import android.util.Base64
+import java.io.ByteArrayOutputStream
 
 object NavIconHasher {
 
@@ -63,5 +65,27 @@ object NavIconHasher {
         val g = Color.green(pixel) * alpha / 255
         val b = Color.blue(pixel) * alpha / 255
         return (r * 299 + g * 587 + b * 114) / 1000
+    }
+
+    fun encodePreviewPngBase64(bitmap: Bitmap?, maxSize: Int = 32): String? {
+        if (bitmap == null || bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return null
+        val limit = maxSize.coerceAtLeast(8)
+        val scale = minOf(1f, limit.toFloat() / maxOf(bitmap.width, bitmap.height).toFloat())
+        val targetW = (bitmap.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (bitmap.height * scale).toInt().coerceAtLeast(1)
+        val scaled = if (targetW == bitmap.width && targetH == bitmap.height) {
+            bitmap
+        } else {
+            Bitmap.createScaledBitmap(bitmap, targetW, targetH, true)
+        }
+        return try {
+            val out = ByteArrayOutputStream()
+            if (!scaled.compress(Bitmap.CompressFormat.PNG, 100, out)) return null
+            Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+        } finally {
+            if (scaled !== bitmap && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+        }
     }
 }

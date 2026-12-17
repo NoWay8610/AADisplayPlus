@@ -100,7 +100,7 @@ jobs:
           fi
           gh release create "$TAG" \
             --target "$GITHUB_SHA" \
-            --title "AADisplay-101 ${{ steps.version.outputs.VERSION_NAME }}" \
+            --title "AADisplayPlus ${{ steps.version.outputs.VERSION_NAME }}" \
             --notes "Release ${{ steps.version.outputs.VERSION_NAME }}" \
             --draft \
             $PRERELEASE_FLAG \
