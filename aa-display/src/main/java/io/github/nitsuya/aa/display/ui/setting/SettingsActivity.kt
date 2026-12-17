@@ -4,14 +4,24 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.provider.Settings
+import android.view.View
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.preference.Preference
+import androidx.preference.PreferenceCategory
 import androidx.preference.PreferenceFragmentCompat
+import androidx.preference.PreferenceScreen
 import androidx.preference.TwoStatePreference
+import androidx.recyclerview.widget.RecyclerView
+import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.duzhaokun123.template.bases.BaseActivity
 import io.github.nitsuya.aa.display.CoreApi
@@ -309,6 +319,17 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             updateCustomBitmapPreferences()
         }
 
+        override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
+            super.onViewCreated(view, savedInstanceState)
+            setDivider(null)
+            listView?.apply {
+                clipToPadding = false
+                val bottomPad = (24 * resources.displayMetrics.density).toInt()
+                setPadding(paddingLeft, paddingTop, paddingRight, bottomPad)
+                addItemDecoration(SettingsSectionItemDecoration(requireContext()) { preferenceScreen })
+            }
+        }
+
         override fun onResume() {
             super.onResume()
             updateNotificationAccessSummary()
@@ -382,6 +403,116 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
         }
     }
 
+    private class SettingsSectionItemDecoration(
+        context: Context,
+        private val screenProvider: () -> PreferenceScreen?,
+    ) : RecyclerView.ItemDecoration() {
 
+        private sealed interface RowKind {
+            data object Category : RowKind
+            data class Item(val isLastInCategory: Boolean) : RowKind
+        }
 
+        private val density = context.resources.displayMetrics.density
+        private val horizontalMargin = (12 * density).toInt()
+        private val innerPadding = (16 * density).toInt()
+        private val cornerRadius = 14f * density
+        private val dividerHeight = maxOf(1, (1 * density).toInt())
+
+        private val bodyColor = MaterialColors.getColor(
+            context,
+            com.google.android.material.R.attr.colorSurfaceContainer,
+            Color.TRANSPARENT,
+        )
+        private val dividerPaint = Paint().apply {
+            color = MaterialColors.getColor(
+                context,
+                com.google.android.material.R.attr.colorOutlineVariant,
+                0x20808080,
+            )
+        }
+        private val middleBg = GradientDrawable().apply { setColor(bodyColor) }
+        private val bottomBg = GradientDrawable().apply {
+            setColor(bodyColor)
+            cornerRadii = floatArrayOf(
+                0f, 0f,
+                0f, 0f,
+                cornerRadius, cornerRadius,
+                cornerRadius, cornerRadius,
+            )
+        }
+
+        private fun buildRows(): List<RowKind> {
+            val screen = screenProvider() ?: return emptyList()
+            val rows = ArrayList<RowKind>(64)
+            for (i in 0 until screen.preferenceCount) {
+                val entry = screen.getPreference(i)
+                if (!entry.isVisible) continue
+                if (entry is PreferenceCategory) {
+                    rows += RowKind.Category
+                    val visibleChildren = (0 until entry.preferenceCount)
+                        .map { entry.getPreference(it) }
+                        .filter { it.isVisible }
+                    val lastIdx = visibleChildren.lastIndex
+                    for (idx in visibleChildren.indices) {
+                        rows += RowKind.Item(isLastInCategory = idx == lastIdx)
+                    }
+                } else {
+                    rows += RowKind.Item(isLastInCategory = true)
+                }
+            }
+            return rows
+        }
+
+        override fun getItemOffsets(
+            outRect: Rect,
+            view: View,
+            parent: RecyclerView,
+            state: RecyclerView.State,
+        ) {
+            val pos = parent.getChildAdapterPosition(view)
+            if (pos == RecyclerView.NO_POSITION) return
+            val rows = buildRows()
+            val row = rows.getOrNull(pos) ?: return
+            if (row is RowKind.Item) {
+                outRect.left = horizontalMargin
+                outRect.right = horizontalMargin
+            }
+        }
+
+        override fun onDraw(
+            canvas: Canvas,
+            parent: RecyclerView,
+            state: RecyclerView.State,
+        ) {
+            val rows = buildRows()
+            if (rows.isEmpty()) return
+            val left = horizontalMargin
+            val right = parent.width - horizontalMargin
+            if (right <= left) return
+
+            for (i in 0 until parent.childCount) {
+                val child = parent.getChildAt(i)
+                val pos = parent.getChildAdapterPosition(child)
+                if (pos == RecyclerView.NO_POSITION) continue
+                val row = rows.getOrNull(pos) as? RowKind.Item ?: continue
+
+                val top = child.top
+                val bottom = child.bottom
+                val bg = if (row.isLastInCategory) bottomBg else middleBg
+                bg.setBounds(left, top, right, bottom)
+                bg.draw(canvas)
+
+                if (!row.isLastInCategory) {
+                    canvas.drawRect(
+                        (left + innerPadding).toFloat(),
+                        (bottom - dividerHeight).toFloat(),
+                        (right - innerPadding).toFloat(),
+                        bottom.toFloat(),
+                        dividerPaint,
+                    )
+                }
+            }
+        }
+    }
 }

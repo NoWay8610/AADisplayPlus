@@ -18,6 +18,7 @@ import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.ActivityMainBinding
 import io.github.nitsuya.aa.display.ui.setting.SettingsActivity
+import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.template.bases.getAttr
 
 
@@ -37,6 +38,10 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
 
     override fun initViews() {
         super.initViews()
+        rootBinding.rootTb.apply {
+            setLogo(R.drawable.ic_toolbar_app_icon)
+            titleMarginStart = (10 * resources.displayMetrics.density).toInt()
+        }
     }
 
     @SuppressLint("SetTextI18n")
@@ -85,6 +90,25 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
             baseBinding.systemVersion.text = "${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
         }
         baseBinding.rootPrivilege.text = getString(if (Shell.getShell().isRoot) R.string.yes_label else R.string.no_label)
+        refreshSettingsSummary()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshSettingsSummary()
+    }
+
+    private fun refreshSettingsSummary() {
+        val prefs = getSharedPreferences(AADisplayConfig.ConfigName, MODE_PRIVATE)
+        baseBinding.locationSource.setText(
+            if (AADisplayConfig.CarGpsOverrideEnabled.get(prefs)) R.string.info_location_car else R.string.info_location_device
+        )
+        baseBinding.mediaBarStatus.setText(
+            if (AADisplayConfig.MediaBarEnabled.get(prefs)) R.string.status_on else R.string.status_off
+        )
+        baseBinding.carNavStatus.setText(
+            if (AADisplayConfig.CarNavClusterEnabled.get(prefs)) R.string.status_on else R.string.status_off
+        )
     }
 
     override fun onCreateMenu(menu: Menu, menuInflater: MenuInflater) {
@@ -103,7 +127,7 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
             }
             R.id.github -> {
                 startActivity(Intent(Intent.ACTION_VIEW).apply {
-                    data = "https://github.com/Nitsuya/AADisplay".toUri()
+                    data = "https://github.com/NoWay8610/AADisplayPlus".toUri()
                 })
                 true
             }
