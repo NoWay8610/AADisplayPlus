@@ -5,6 +5,13 @@
     <string name="settings">設定</string>
     <string name="info_system_version">システムバージョン</string>
     <string name="info_root_privilege">Root 権限</string>
+    <string name="info_location_source">位置情報</string>
+    <string name="info_location_car">車載 GPS</string>
+    <string name="info_location_device">端末 GPS</string>
+    <string name="info_media_bar_status">音楽プレイヤー</string>
+    <string name="info_car_nav_status">メーター内案内表示</string>
+    <string name="status_on">ON</string>
+    <string name="status_off">OFF</string>
     <string name="activated">有効化済み</string>
     <string name="need_reboot">再起動が必要です</string>
     <string name="need_LSPosed">LSPosed での有効化が必要です</string>
@@ -55,12 +62,14 @@
     <string name="pref_voice_assist_shell_title">音声アシスタント用シェルコマンド</string>
     <string name="pref_voice_assist_shell_summary">アシスタントキー長押し時に実行する Root シェルコマンド。空欄の場合は Android Auto 標準のアシスタントを使用します。例: am start com.miui.voiceassist/com.xiaomi.voiceassistant.CTAAlertActivity</string>
 
-    <string name="pref_category_shell_title">シェルコマンド</string>
+    <string name="pref_category_display_title">ディスプレイ表示</string>
+    <string name="pref_category_shell_title">シェルコマンド（要 Root）</string>
+    <string name="pref_category_shell_summary">Root 権限が必要です。誤ったコマンドは動作不良の原因になるため注意してください。</string>
     <string name="pref_create_vd_before_title">仮想ディスプレイ作成前に実行</string>
     <string name="pref_destroy_vd_after_title">仮想ディスプレイ破棄後に実行</string>
 
     <string name="pref_category_android_auto_title">詳細設定（任意）</string>
-    <string name="pref_category_android_auto_summary">Android Auto のプロセスに追加のシステムプロパティを注入します（1行につき「name=value」形式）。誤った値は投影不良の原因になるため、案内がない限り空欄のままにしてください。</string>
+    <string name="pref_category_android_auto_summary">デバッグ・実験機能および Android Auto への追加システムプロパティ設定（1行につき「name=value」形式）。通常は変更不要です。</string>
     <string name="pref_gearhead_props_title">Android Auto アプリのプロパティ</string>
     <string name="pref_gearhead_props_summary">com.google.android.projection.gearhead に注入されます</string>
     <string name="pref_gms_car_props_title">Play 開発者サービス Car のプロパティ</string>

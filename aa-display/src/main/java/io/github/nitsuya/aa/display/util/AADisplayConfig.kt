@@ -28,7 +28,7 @@ sealed class AADisplayConfig<T>(val key: String) {
     object ExperimentalExcludeOemCategory: BooleanConfig("ExperimentalExcludeOemCategory", false)
     object ExperimentalAllowlistNavPackage: BooleanConfig("ExperimentalAllowlistNavPackage", false)
     object ForceRightAngle: BooleanConfig("ForceRightAngle", true)
-    object DisplayImePolicy: IntConfig("DisplayImePolicy", 1) //WindowManager.DISPLAY_IME_POLICY_LOCAL:0, WindowManager.DISPLAY_IME_POLICY_FALLBACK_DISPLAY:1
+    object DisplayImePolicy: IntConfig("DisplayImePolicy", 0) //WindowManager.DISPLAY_IME_POLICY_LOCAL:0, WindowManager.DISPLAY_IME_POLICY_FALLBACK_DISPLAY:1
     object MediaBarEnabled: BooleanConfig("MediaBarEnabled", false)
     object MediaBarPosition: StringConfig("MediaBarPosition", "bottom")
     object CarGpsOverrideEnabled: BooleanConfig("CarGpsOverrideEnabled", false)

@@ -5,6 +5,13 @@
     <string name="settings">Settings</string>
     <string name="info_system_version">System Version</string>
     <string name="info_root_privilege">Root Privilege</string>
+    <string name="info_location_source">Location Source</string>
+    <string name="info_location_car">Car GPS</string>
+    <string name="info_location_device">Phone GPS</string>
+    <string name="info_media_bar_status">Media Player</string>
+    <string name="info_car_nav_status">Cluster Navigation</string>
+    <string name="status_on">ON</string>
+    <string name="status_off">OFF</string>
     <string name="activated">Activated</string>
     <string name="need_reboot">Need Reboot</string>
     <string name="need_LSPosed">Need LSPosed</string>
@@ -55,12 +62,14 @@
     <string name="pref_voice_assist_shell_title">Voice Assistant Shell</string>
     <string name="pref_voice_assist_shell_summary">Root shell command to run on long-press of the assistant key. Empty = use Android Auto\'s built-in assistant. Example: am start com.miui.voiceassist/com.xiaomi.voiceassistant.CTAAlertActivity</string>
 
-    <string name="pref_category_shell_title">Shell Commands</string>
+    <string name="pref_category_display_title">Display Settings</string>
+    <string name="pref_category_shell_title">Shell Commands (Root Required)</string>
+    <string name="pref_category_shell_summary">Requires Root privilege. Incorrect commands may break projection.</string>
     <string name="pref_create_vd_before_title">Execute Before Creating Virtual Display</string>
     <string name="pref_destroy_vd_after_title">Execute After Destroying Virtual Display</string>
 
     <string name="pref_category_android_auto_title">Advanced (optional)</string>
-    <string name="pref_category_android_auto_summary">Inject extra system properties into Android Auto\'s processes (one \"name=value\" per line). Leave blank unless a guide tells you to set something — wrong values can break projection.</string>
+    <string name="pref_category_android_auto_summary">Debug, experimental options, and extra Android Auto system properties (one "name=value" per line). Leave unchanged unless needed — wrong values can break projection.</string>
     <string name="pref_gearhead_props_title">Android Auto app properties</string>
     <string name="pref_gearhead_props_summary">Injected into com.google.android.projection.gearhead</string>
     <string name="pref_gms_car_props_title">Play Services Car properties</string>

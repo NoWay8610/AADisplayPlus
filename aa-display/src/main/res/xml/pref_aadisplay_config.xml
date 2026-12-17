@@ -2,7 +2,7 @@
 <PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
-    <PreferenceCategory
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryBase"
         app:title="@string/pref_category_base_title"
         app:iconSpaceReserved="false">
@@ -26,42 +26,6 @@
             app:summary="@string/pref_home_package_summary"
             app:iconSpaceReserved="false"/>
 
-        <EditTextPreference
-            android:inputType="number"
-            app:key="AndroidAutoDpi"
-            app:title="@string/pref_android_auto_dpi_title"
-            app:useSimpleSummaryProvider="true"
-            app:iconSpaceReserved="false" />
-
-        <EditTextPreference
-            android:inputType="number"
-            app:key="VirtualDisplayDpi"
-            app:title="@string/pref_virtual_display_dpi_title"
-            app:useSimpleSummaryProvider="true"
-            app:iconSpaceReserved="false" />
-
-        <EditTextPreference
-            android:inputType="number"
-            app:key="VirtualDisplayWidth"
-            app:title="@string/pref_virtual_display_width_title"
-            app:useSimpleSummaryProvider="true"
-            app:iconSpaceReserved="false" />
-
-        <EditTextPreference
-            android:inputType="number"
-            app:key="VirtualDisplayHeight"
-            app:title="@string/pref_virtual_display_height_title"
-            app:useSimpleSummaryProvider="true"
-            app:iconSpaceReserved="false" />
-
-        <EditTextPreference
-            android:inputType="number"
-            app:defaultValue="180"
-            app:key="DelayDestroyTime"
-            app:title="@string/pref_delay_destroy_time_title"
-            app:useSimpleSummaryProvider="true"
-            app:iconSpaceReserved="false" />
-
         <rikka.material.preference.MaterialSwitchPreference
             app:defaultValue="true"
             app:key="ScreenOffReplaceLockScreen"
@@ -76,68 +40,18 @@
             app:summary="@string/pref_screen_off_black_overlay_fallback_summary"
             app:iconSpaceReserved="false"/>
 
-        <rikka.material.preference.MaterialSwitchPreference
-            app:defaultValue="false"
-            app:key="DebugInputInjectionLog"
-            app:title="@string/pref_debug_input_injection_log_title"
-            app:summary="@string/pref_debug_input_injection_log_summary"
-            app:iconSpaceReserved="false"/>
-
-        <Preference
-            app:key="ExportDiagnosticLog"
-            app:title="@string/pref_export_diagnostic_log_title"
-            app:summary="@string/pref_export_diagnostic_log_summary"
-            app:iconSpaceReserved="false"/>
-
-        <rikka.material.preference.MaterialSwitchPreference
-            app:defaultValue="true"
-            app:key="CloseLauncherDashboard"
-            app:title="@string/pref_close_launcher_dashboard_title"
-            app:summary="@string/pref_close_launcher_dashboard_summary"
-            app:iconSpaceReserved="false"/>
-
-        <rikka.material.preference.MaterialSwitchPreference
-            app:defaultValue="false"
-            app:key="ExperimentalExcludeOemCategory"
-            app:title="@string/pref_experimental_exclude_oem_category_title"
-            app:summary="@string/pref_experimental_exclude_oem_category_summary"
-            app:iconSpaceReserved="false"/>
-
-        <rikka.material.preference.MaterialSwitchPreference
-            app:defaultValue="false"
-            app:key="ExperimentalAllowlistNavPackage"
-            app:title="@string/pref_experimental_allowlist_nav_package_title"
-            app:summary="@string/pref_experimental_allowlist_nav_package_summary"
-            app:iconSpaceReserved="false"/>
-
-        <rikka.material.preference.MaterialSwitchPreference
-            app:defaultValue="true"
-            app:key="ForceRightAngle"
-            app:title="@string/pref_force_right_angle_title"
-            app:summary="@string/pref_force_right_angle_summary"
-            app:iconSpaceReserved="false"/>
-
         <ListPreference
             app:key="DisplayImePolicy"
-            app:defaultValue="1"
+            app:defaultValue="0"
             app:title="@string/pref_display_ime_policy_title"
             app:entries="@array/ime_policy_keys"
             app:entryValues="@array/ime_policy_values"
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
-        <EditTextPreference
-            android:inputType="text"
-            app:singleLineTitle="true"
-            app:key="VoiceAssistShell"
-            app:title="@string/pref_voice_assist_shell_title"
-            app:summary="@string/pref_voice_assist_shell_summary"
-            app:useSimpleSummaryProvider="true"
-            app:iconSpaceReserved="false"/>
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
-    </PreferenceCategory>
-
-    <PreferenceCategory
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryMediaBar"
         app:title="@string/pref_category_media_bar_title"
         app:iconSpaceReserved="false">
@@ -163,9 +77,9 @@
             app:title="@string/pref_media_bar_notification_access_title"
             app:iconSpaceReserved="false"/>
 
-    </PreferenceCategory>
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
-    <PreferenceCategory
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryCarGps"
         app:title="@string/pref_category_car_gps_title"
         app:iconSpaceReserved="false">
@@ -210,9 +124,9 @@
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
-    </PreferenceCategory>
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
-    <PreferenceCategory
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryCarNav"
         app:title="@string/pref_category_car_nav_title"
         app:iconSpaceReserved="false">
@@ -282,11 +196,69 @@
             app:title="@string/pref_car_nav_accessibility_access_title"
             app:iconSpaceReserved="false"/>
 
-    </PreferenceCategory>
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
-    <PreferenceCategory
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
+        app:key="CategoryDisplay"
+        app:title="@string/pref_category_display_title"
+        app:iconSpaceReserved="false">
+
+        <EditTextPreference
+            android:inputType="number"
+            app:key="AndroidAutoDpi"
+            app:title="@string/pref_android_auto_dpi_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <EditTextPreference
+            android:inputType="number"
+            app:key="VirtualDisplayDpi"
+            app:title="@string/pref_virtual_display_dpi_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <EditTextPreference
+            android:inputType="number"
+            app:key="VirtualDisplayWidth"
+            app:title="@string/pref_virtual_display_width_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <EditTextPreference
+            android:inputType="number"
+            app:key="VirtualDisplayHeight"
+            app:title="@string/pref_virtual_display_height_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <EditTextPreference
+            android:inputType="number"
+            app:defaultValue="180"
+            app:key="DelayDestroyTime"
+            app:title="@string/pref_delay_destroy_time_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="CloseLauncherDashboard"
+            app:title="@string/pref_close_launcher_dashboard_title"
+            app:summary="@string/pref_close_launcher_dashboard_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="ForceRightAngle"
+            app:title="@string/pref_force_right_angle_title"
+            app:summary="@string/pref_force_right_angle_summary"
+            app:iconSpaceReserved="false"/>
+
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
+
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryShell"
         app:title="@string/pref_category_shell_title"
+        app:summary="@string/pref_category_shell_summary"
         app:iconSpaceReserved="false">
 
         <EditTextPreference
@@ -303,13 +275,49 @@
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
-    </PreferenceCategory>
+        <EditTextPreference
+            android:inputType="text"
+            app:singleLineTitle="true"
+            app:key="VoiceAssistShell"
+            app:title="@string/pref_voice_assist_shell_title"
+            app:summary="@string/pref_voice_assist_shell_summary"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
 
-    <PreferenceCategory
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
+
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryAndroidAuto"
         app:title="@string/pref_category_android_auto_title"
         app:summary="@string/pref_category_android_auto_summary"
         app:iconSpaceReserved="false">
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="DebugInputInjectionLog"
+            app:title="@string/pref_debug_input_injection_log_title"
+            app:summary="@string/pref_debug_input_injection_log_summary"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="ExportDiagnosticLog"
+            app:title="@string/pref_export_diagnostic_log_title"
+            app:summary="@string/pref_export_diagnostic_log_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="ExperimentalExcludeOemCategory"
+            app:title="@string/pref_experimental_exclude_oem_category_title"
+            app:summary="@string/pref_experimental_exclude_oem_category_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="ExperimentalAllowlistNavPackage"
+            app:title="@string/pref_experimental_allowlist_nav_package_title"
+            app:summary="@string/pref_experimental_allowlist_nav_package_summary"
+            app:iconSpaceReserved="false"/>
 
         <EditTextPreference
             android:inputType="textMultiLine"
@@ -325,9 +333,9 @@
             app:summary="@string/pref_gms_car_props_summary"
             app:iconSpaceReserved="false"/>
 
-    </PreferenceCategory>
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
-    <PreferenceCategory
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryAbout"
         app:title="@string/pref_category_about_title"
         app:iconSpaceReserved="false">
@@ -342,9 +350,9 @@
                 android:data="https://github.com/NoWay8610/AADisplayPlus"/>
         </Preference>
 
-    </PreferenceCategory>
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
-    <PreferenceCategory
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryCredit"
         app:title="@string/pref_category_credit_title"
         app:iconSpaceReserved="false">
@@ -379,6 +387,6 @@
                 android:data="https://github.com/Nitsuya/AADisplay"/>
         </Preference>
 
-    </PreferenceCategory>
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
 </PreferenceScreen>
