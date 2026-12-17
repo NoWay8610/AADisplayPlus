@@ -216,6 +216,7 @@ object NavClusterCommandPolicy {
 class NavRoadNameStabilizer {
     companion object {
         private const val FLICKER_CONFIRM_COUNT = 3
+        private const val DROP_CONFIRM_COUNT = 6
         private const val DISTANCE_JUMP_TOLERANCE_METERS = 50
     }
 
@@ -260,7 +261,11 @@ class NavRoadNameStabilizer {
             return committedRoad
         }
 
-        if (rawRoad.startsWith(committedRoad)) {
+        if (rawRoad.startsWith(committedRoad) ||
+            (rawRoad.length == committedRoad.length + 1 &&
+                committedRoad.length >= 2 &&
+                levenshteinAtMostOne(committedRoad, rawRoad))
+        ) {
             committedRoad = rawRoad
             pendingRoad = null
             pendingCount = 0
@@ -268,18 +273,26 @@ class NavRoadNameStabilizer {
         }
 
         val isDroppedSuffix = committedRoad.startsWith(rawRoad)
+        val isDroppedInternalChar = rawRoad.length == committedRoad.length - 1 &&
+            rawRoad.length >= 2 &&
+            levenshteinAtMostOne(committedRoad, rawRoad)
         val isSingleCharOcrJitter = committedRoad.length >= 3 &&
             rawRoad.length >= 3 &&
             levenshteinAtMostOne(committedRoad, rawRoad)
 
-        if (isDroppedSuffix || isSingleCharOcrJitter) {
+        if (isDroppedSuffix || isDroppedInternalChar || isSingleCharOcrJitter) {
             if (pendingRoad == rawRoad) {
                 pendingCount++
             } else {
                 pendingRoad = rawRoad
                 pendingCount = 1
             }
-            if (pendingCount >= FLICKER_CONFIRM_COUNT) {
+            val requiredConfirmCount = if (isDroppedSuffix || isDroppedInternalChar) {
+                DROP_CONFIRM_COUNT
+            } else {
+                FLICKER_CONFIRM_COUNT
+            }
+            if (pendingCount >= requiredConfirmCount) {
                 committedRoad = rawRoad
                 pendingRoad = null
                 pendingCount = 0
@@ -359,6 +372,23 @@ data class NavProfile(
     }
 }
 
+object NavExcludedPackages {
+    const val GOOGLE_MAPS = "com.google.android.apps.maps"
+    const val COCCHI = "jp.pioneer.cocchi"
+    val PACKAGES: Set<String> = setOf(GOOGLE_MAPS, COCCHI)
+
+    fun isExcluded(packageName: String?): Boolean {
+        return !packageName.isNullOrBlank() && packageName in PACKAGES
+    }
+}
+
+object NavCaptureSource {
+    const val NOTIFICATION = "notification"
+    const val ACCESSIBILITY = "accessibility"
+    const val VISUAL = "visual"
+    const val UNKNOWN = "unknown"
+}
+
 data class NavNotificationSnapshot(
     val packageName: String,
     val appVersionCode: Long?,
@@ -373,6 +403,10 @@ data class NavNotificationSnapshot(
     val hasIcon: Boolean,
     val postedAtMs: Long,
     val visualTurnHint: NavTurnSpec? = null,
+    val captureSource: String = NavCaptureSource.UNKNOWN,
+    val visualBannerBounds: NormalizedRect? = null,
+    val visualSplitRatio: Float? = null,
+    val iconPreviewPngBase64: String? = null,
 ) {
     fun fieldValue(fieldName: String): String? = when (fieldName) {
         "title" -> title
@@ -425,4 +459,14 @@ data class NavCapturedSample(
     val bigText: String?,
     val iconHash: String?,
     val parsedSummary: String?,
+    val source: String? = null,
+    val visualTurnType: String? = null,
+    val visualTurnSide: String? = null,
+    val matchedBy: String? = null,
+    val parsedTurnType: String? = null,
+    val parsedTurnSide: String? = null,
+    val parsedDistanceMeters: Int? = null,
+    val parsedRoadName: String? = null,
+    val bannerBounds: String? = null,
+    val arrowSplitRatio: Float? = null,
 )

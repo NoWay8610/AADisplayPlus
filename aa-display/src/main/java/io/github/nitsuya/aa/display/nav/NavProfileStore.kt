@@ -1,10 +1,13 @@
 package io.github.nitsuya.aa.display.nav
 
 import android.content.Context
+import android.os.Build
 import android.util.Log
-import org.json.JSONArray
-import org.json.JSONObject
+import io.github.nitsuya.aa.display.BuildConfig
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 object NavProfileStore {
     private const val TAG = "AADisplay_NavProfileStore"
@@ -12,7 +15,10 @@ object NavProfileStore {
     private const val USER_PROFILES_FILE = "nav_profiles_user.json"
     private const val BUILTIN_OVERRIDES_FILE = "nav_builtin_overrides.json"
     private const val CAPTURED_SAMPLES_FILE = "nav_captured_samples.json"
+    private const val ICON_PREVIEWS_FILE = "nav_captured_icon_previews.json"
     private const val MAX_CAPTURED_SAMPLES = 60
+    private const val MAX_ICON_PREVIEWS = 64
+    private const val AA_PACKAGE = "com.google.android.projection.gearhead"
 
     private data class BuiltinOverride(
         val enabled: Boolean?,
@@ -26,6 +32,7 @@ object NavProfileStore {
     private var cachedUserProfiles: MutableList<NavProfile>? = null
     private var cachedOverrides: MutableMap<String, BuiltinOverride>? = null
     private var cachedSamples: MutableList<NavCapturedSample>? = null
+    private var cachedIconPreviews: MutableMap<String, String>? = null
 
     fun getAllProfiles(context: Context): List<NavProfile> {
         val appCtx = context.applicationContext
@@ -33,24 +40,28 @@ object NavProfileStore {
             val builtins = loadBuiltinsLocked(appCtx)
             val overrides = loadOverridesLocked(appCtx)
             val users = loadUserProfilesLocked(appCtx)
-            val mergedBuiltins = builtins.map { base ->
-                val ov = overrides[base.id]
-                if (ov == null) {
-                    base
-                } else {
-                    base.copy(
-                        enabled = ov.enabled ?: base.enabled,
-                        minVersionCode = ov.minVersionCode,
-                        maxVersionCode = ov.maxVersionCode,
-                        exactVersionName = ov.exactVersionName,
-                    )
+            val mergedBuiltins = builtins
+                .filterNot { NavExcludedPackages.isExcluded(it.packageName) }
+                .map { base ->
+                    val ov = overrides[base.id]
+                    if (ov == null) {
+                        base
+                    } else {
+                        base.copy(
+                            enabled = ov.enabled ?: base.enabled,
+                            minVersionCode = ov.minVersionCode,
+                            maxVersionCode = ov.maxVersionCode,
+                            exactVersionName = ov.exactVersionName,
+                        )
+                    }
                 }
-            }
-            return mergedBuiltins + users
+            val filteredUsers = users.filterNot { NavExcludedPackages.isExcluded(it.packageName) }
+            return mergedBuiltins + filteredUsers
         }
     }
 
     fun hasProfileForPackage(context: Context, packageName: String): Boolean {
+        if (NavExcludedPackages.isExcluded(packageName)) return false
         return getAllProfiles(context).any { it.packageName == packageName }
     }
 
@@ -60,6 +71,7 @@ object NavProfileStore {
         versionCode: Long?,
         versionName: String?,
     ): NavProfile? {
+        if (NavExcludedPackages.isExcluded(packageName)) return null
         return NavProfileMatcher.selectProfile(
             profiles = getAllProfiles(context),
             packageName = packageName,
@@ -136,6 +148,7 @@ object NavProfileStore {
     }
 
     fun upsertUserProfile(context: Context, profile: NavProfile) {
+        if (NavExcludedPackages.isExcluded(profile.packageName)) return
         val appCtx = context.applicationContext
         synchronized(lock) {
             val users = loadUserProfilesLocked(appCtx)
@@ -162,6 +175,7 @@ object NavProfileStore {
     }
 
     fun recordSample(context: Context, sample: NavCapturedSample) {
+        if (NavExcludedPackages.isExcluded(sample.packageName)) return
         val appCtx = context.applicationContext
         synchronized(lock) {
             val samples = loadSamplesLocked(appCtx)
@@ -171,7 +185,13 @@ object NavProfileStore {
                 lastForPkg.text == sample.text &&
                 lastForPkg.subText == sample.subText &&
                 lastForPkg.bigText == sample.bigText &&
-                lastForPkg.iconHash == sample.iconHash
+                lastForPkg.iconHash == sample.iconHash &&
+                lastForPkg.source == sample.source &&
+                lastForPkg.matchedBy == sample.matchedBy &&
+                lastForPkg.parsedTurnType == sample.parsedTurnType &&
+                lastForPkg.parsedTurnSide == sample.parsedTurnSide &&
+                lastForPkg.parsedDistanceMeters == sample.parsedDistanceMeters &&
+                lastForPkg.parsedRoadName == sample.parsedRoadName
             ) {
                 return
             }
@@ -187,6 +207,7 @@ object NavProfileStore {
         val appCtx = context.applicationContext
         synchronized(lock) {
             val all = loadSamplesLocked(appCtx)
+                .filterNot { NavExcludedPackages.isExcluded(it.packageName) }
             return if (packageName == null) {
                 all.toList().reversed()
             } else {
@@ -199,20 +220,88 @@ object NavProfileStore {
         val appCtx = context.applicationContext
         synchronized(lock) {
             val samples = loadSamplesLocked(appCtx)
+            val previews = loadIconPreviewsLocked(appCtx)
             if (packageName == null) {
                 samples.clear()
+                if (previews.isNotEmpty()) {
+                    previews.clear()
+                    saveIconPreviewsLocked(appCtx, previews)
+                }
             } else {
                 samples.removeAll { it.packageName == packageName }
+                val referencedHashes = samples.mapNotNull { it.iconHash }.toSet()
+                val removedPreview = previews.keys.removeAll { it !in referencedHashes }
+                if (removedPreview) {
+                    saveIconPreviewsLocked(appCtx, previews)
+                }
             }
             saveSamplesLocked(appCtx, samples)
         }
+    }
+
+    fun recordIconPreview(context: Context, iconHash: String, pngBase64: String) {
+        val normHash = iconHash.trim().lowercase()
+        val cleanBase64 = pngBase64.trim()
+        if (normHash.isEmpty() || cleanBase64.isEmpty()) return
+        val appCtx = context.applicationContext
+        synchronized(lock) {
+            val previews = loadIconPreviewsLocked(appCtx)
+            if (previews[normHash] == cleanBase64) return
+            previews.remove(normHash)
+            previews[normHash] = cleanBase64
+            while (previews.size > MAX_ICON_PREVIEWS) {
+                val oldestKey = previews.keys.firstOrNull() ?: break
+                previews.remove(oldestKey)
+            }
+            saveIconPreviewsLocked(appCtx, previews)
+        }
+    }
+
+    fun getIconPreviews(context: Context): Map<String, String> {
+        val appCtx = context.applicationContext
+        synchronized(lock) {
+            return LinkedHashMap(loadIconPreviewsLocked(appCtx))
+        }
+    }
+
+    fun buildExportBundleJson(context: Context): String {
+        val appCtx = context.applicationContext
+        val aaInfo = runCatching {
+            appCtx.packageManager.getPackageInfo(AA_PACKAGE, 0)
+        }.getOrNull()
+        val deviceInfo = NavExportDeviceInfo(
+            manufacturer = Build.MANUFACTURER.orEmpty(),
+            model = Build.MODEL.orEmpty(),
+            androidRelease = Build.VERSION.RELEASE.orEmpty(),
+            sdkInt = Build.VERSION.SDK_INT,
+            appVersionName = BuildConfig.VERSION_NAME,
+            appVersionCode = BuildConfig.VERSION_CODE.toLong(),
+            aaVersionName = aaInfo?.versionName,
+            aaVersionCode = aaInfo?.longVersionCode,
+        )
+        val exportedAtIso = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSSZ", Locale.US).format(Date())
+        return NavProfileTransfer.buildExportJson(
+            exportedAtIso = exportedAtIso,
+            device = deviceInfo,
+            profiles = getAllProfiles(appCtx),
+            samples = getCapturedSamples(appCtx),
+            iconPreviews = getIconPreviews(appCtx),
+        )
+    }
+
+    fun importProfilesFromJson(context: Context, rawJson: String): NavImportResult {
+        val result = NavProfileTransfer.parseImportJson(rawJson)
+        result.importedProfiles.forEach { profile ->
+            upsertUserProfile(context, profile)
+        }
+        return result
     }
 
     private fun loadBuiltinsLocked(context: Context): List<NavProfile> {
         cachedBuiltins?.let { return it }
         val parsed = runCatching {
             val raw = context.assets.open(ASSET_PROFILES).bufferedReader().use { it.readText() }
-            parseProfileArray(JSONArray(raw), defaultSource = NavProfile.SOURCE_BUILTIN)
+            NavProfileTransfer.parseProfileArrayJson(raw, defaultSource = NavProfile.SOURCE_BUILTIN)
         }.onFailure { e ->
             Log.w(TAG, "Failed to load builtin nav_profiles.json", e)
         }.getOrDefault(emptyList())
@@ -225,7 +314,10 @@ object NavProfileStore {
         val file = File(context.filesDir, USER_PROFILES_FILE)
         val parsed = if (file.exists()) {
             runCatching {
-                parseProfileArray(JSONArray(file.readText()), defaultSource = NavProfile.SOURCE_CAPTURED).toMutableList()
+                NavProfileTransfer.parseProfileArrayJson(
+                    file.readText(),
+                    defaultSource = NavProfile.SOURCE_CAPTURED,
+                ).toMutableList()
             }.onFailure { e ->
                 Log.w(TAG, "Failed to read $USER_PROFILES_FILE", e)
             }.getOrDefault(mutableListOf())
@@ -237,10 +329,9 @@ object NavProfileStore {
     }
 
     private fun saveUserProfilesLocked(context: Context, profiles: List<NavProfile>) {
-        val arr = JSONArray()
-        profiles.forEach { arr.put(serializeProfile(it)) }
+        val serialized = profiles.map { NavProfileTransfer.serializeProfile(it) }
         runCatching {
-            File(context.filesDir, USER_PROFILES_FILE).writeText(arr.toString(2))
+            File(context.filesDir, USER_PROFILES_FILE).writeText(NavProfileTransfer.toPrettyJson(serialized))
         }.onFailure { e ->
             Log.w(TAG, "Failed to write $USER_PROFILES_FILE", e)
         }
@@ -252,16 +343,19 @@ object NavProfileStore {
         val map = LinkedHashMap<String, BuiltinOverride>()
         if (file.exists()) {
             runCatching {
-                val root = JSONObject(file.readText())
-                val keys = root.keys()
-                while (keys.hasNext()) {
-                    val id = keys.next()
-                    val obj = root.optJSONObject(id) ?: continue
+                val root = NavProfileTransfer.asStringMap(NavProfileTransfer.parseJsonValue(file.readText()))
+                root?.forEach { (id, rawObj) ->
+                    val obj = NavProfileTransfer.asStringMap(rawObj) ?: return@forEach
+                    val enabled = if (obj.containsKey("enabled") && obj["enabled"] != null) {
+                        NavProfileTransfer.optBoolean(obj, "enabled", true)
+                    } else {
+                        null
+                    }
                     map[id] = BuiltinOverride(
-                        enabled = if (obj.has("enabled") && !obj.isNull("enabled")) obj.optBoolean("enabled") else null,
-                        minVersionCode = optNullableLong(obj, "minVersionCode"),
-                        maxVersionCode = optNullableLong(obj, "maxVersionCode"),
-                        exactVersionName = optNullableString(obj, "exactVersionName"),
+                        enabled = enabled,
+                        minVersionCode = NavProfileTransfer.optNullableLong(obj, "minVersionCode"),
+                        maxVersionCode = NavProfileTransfer.optNullableLong(obj, "maxVersionCode"),
+                        exactVersionName = NavProfileTransfer.optNullableString(obj, "exactVersionName"),
                     )
                 }
             }.onFailure { e ->
@@ -273,18 +367,20 @@ object NavProfileStore {
     }
 
     private fun saveOverridesLocked(context: Context, overrides: Map<String, BuiltinOverride>) {
-        val root = JSONObject()
+        val root = LinkedHashMap<String, Any?>(overrides.size)
         overrides.forEach { (id, ov) ->
-            val obj = JSONObject().apply {
-                if (ov.enabled != null) put("enabled", ov.enabled)
-                put("minVersionCode", ov.minVersionCode ?: JSONObject.NULL)
-                put("maxVersionCode", ov.maxVersionCode ?: JSONObject.NULL)
-                put("exactVersionName", ov.exactVersionName ?: JSONObject.NULL)
+            val obj = linkedMapOf<String, Any?>(
+                "minVersionCode" to ov.minVersionCode,
+                "maxVersionCode" to ov.maxVersionCode,
+                "exactVersionName" to ov.exactVersionName,
+            )
+            if (ov.enabled != null) {
+                obj["enabled"] = ov.enabled
             }
-            root.put(id, obj)
+            root[id] = obj
         }
         runCatching {
-            File(context.filesDir, BUILTIN_OVERRIDES_FILE).writeText(root.toString(2))
+            File(context.filesDir, BUILTIN_OVERRIDES_FILE).writeText(NavProfileTransfer.toPrettyJson(root))
         }.onFailure { e ->
             Log.w(TAG, "Failed to write $BUILTIN_OVERRIDES_FILE", e)
         }
@@ -293,182 +389,49 @@ object NavProfileStore {
     private fun loadSamplesLocked(context: Context): MutableList<NavCapturedSample> {
         cachedSamples?.let { return it }
         val file = File(context.filesDir, CAPTURED_SAMPLES_FILE)
-        val list = mutableListOf<NavCapturedSample>()
-        if (file.exists()) {
+        val list = if (file.exists()) {
             runCatching {
-                val arr = JSONArray(file.readText())
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    list.add(
-                        NavCapturedSample(
-                            timestampMs = obj.optLong("timestampMs", 0L),
-                            packageName = obj.optString("packageName", ""),
-                            versionCode = optNullableLong(obj, "versionCode"),
-                            versionName = optNullableString(obj, "versionName"),
-                            title = optNullableString(obj, "title"),
-                            text = optNullableString(obj, "text"),
-                            subText = optNullableString(obj, "subText"),
-                            bigText = optNullableString(obj, "bigText"),
-                            iconHash = optNullableString(obj, "iconHash"),
-                            parsedSummary = optNullableString(obj, "parsedSummary"),
-                        )
-                    )
-                }
+                NavProfileTransfer.parseSampleListJson(file.readText()).toMutableList()
             }.onFailure { e ->
                 Log.w(TAG, "Failed to read $CAPTURED_SAMPLES_FILE", e)
-            }
+            }.getOrDefault(mutableListOf())
+        } else {
+            mutableListOf()
         }
         cachedSamples = list
         return list
     }
 
     private fun saveSamplesLocked(context: Context, samples: List<NavCapturedSample>) {
-        val arr = JSONArray()
-        samples.forEach { sample ->
-            arr.put(
-                JSONObject().apply {
-                    put("timestampMs", sample.timestampMs)
-                    put("packageName", sample.packageName)
-                    put("versionCode", sample.versionCode ?: JSONObject.NULL)
-                    put("versionName", sample.versionName ?: JSONObject.NULL)
-                    put("title", sample.title ?: JSONObject.NULL)
-                    put("text", sample.text ?: JSONObject.NULL)
-                    put("subText", sample.subText ?: JSONObject.NULL)
-                    put("bigText", sample.bigText ?: JSONObject.NULL)
-                    put("iconHash", sample.iconHash ?: JSONObject.NULL)
-                    put("parsedSummary", sample.parsedSummary ?: JSONObject.NULL)
-                }
-            )
-        }
+        val serialized = samples.map { NavProfileTransfer.serializeSample(it) }
         runCatching {
-            File(context.filesDir, CAPTURED_SAMPLES_FILE).writeText(arr.toString(2))
+            File(context.filesDir, CAPTURED_SAMPLES_FILE).writeText(NavProfileTransfer.toPrettyJson(serialized))
         }.onFailure { e ->
             Log.w(TAG, "Failed to write $CAPTURED_SAMPLES_FILE", e)
         }
     }
 
-    private fun parseProfileArray(arr: JSONArray, defaultSource: String): List<NavProfile> {
-        val result = mutableListOf<NavProfile>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val id = obj.optString("id", "").trim()
-            val pkg = obj.optString("packageName", "").trim()
-            if (id.isEmpty() || pkg.isEmpty()) continue
-            val rules = mutableListOf<NavKeywordRule>()
-            obj.optJSONArray("keywordRules")?.let { rArr ->
-                for (j in 0 until rArr.length()) {
-                    val r = rArr.optJSONObject(j) ?: continue
-                    val kw = r.optString("keyword", "").trim()
-                    if (kw.isNotEmpty()) {
-                        rules.add(
-                            NavKeywordRule(
-                                keyword = kw,
-                                type = NavTurnType.fromName(r.optString("type")),
-                                side = NavTurnSide.fromName(r.optString("side")),
-                            )
-                        )
-                    }
-                }
-            }
-            val iconMap = LinkedHashMap<String, NavTurnSpec>()
-            obj.optJSONObject("iconHashMap")?.let { hObj ->
-                val keys = hObj.keys()
-                while (keys.hasNext()) {
-                    val hash = keys.next()
-                    val specObj = hObj.optJSONObject(hash) ?: continue
-                    iconMap[hash] = NavTurnSpec(
-                        type = NavTurnType.fromName(specObj.optString("type")),
-                        side = NavTurnSide.fromName(specObj.optString("side")),
-                    )
-                }
-            }
-            result.add(
-                NavProfile(
-                    id = id,
-                    packageName = pkg,
-                    displayName = obj.optString("displayName", pkg),
-                    source = obj.optString("source", defaultSource),
-                    enabled = obj.optBoolean("enabled", true),
-                    minVersionCode = optNullableLong(obj, "minVersionCode"),
-                    maxVersionCode = optNullableLong(obj, "maxVersionCode"),
-                    exactVersionName = optNullableString(obj, "exactVersionName"),
-                    capturedVersionCode = optNullableLong(obj, "capturedVersionCode"),
-                    capturedVersionName = optNullableString(obj, "capturedVersionName"),
-                    forwardCustomImage = obj.optBoolean("forwardCustomImage", true),
-                    distanceFields = optStringList(obj.optJSONArray("distanceFields"), NavProfile.DEFAULT_FIELD_ORDER),
-                    roadFields = optStringList(obj.optJSONArray("roadFields"), NavProfile.DEFAULT_ROAD_FIELD_ORDER),
-                    turnFields = optStringList(obj.optJSONArray("turnFields"), NavProfile.DEFAULT_FIELD_ORDER),
-                    keywordRules = rules,
-                    iconHashMap = iconMap,
-                )
-            )
+    private fun loadIconPreviewsLocked(context: Context): MutableMap<String, String> {
+        cachedIconPreviews?.let { return it }
+        val file = File(context.filesDir, ICON_PREVIEWS_FILE)
+        val map = if (file.exists()) {
+            runCatching {
+                NavProfileTransfer.parseStringMapJson(file.readText())
+            }.onFailure { e ->
+                Log.w(TAG, "Failed to read $ICON_PREVIEWS_FILE", e)
+            }.getOrDefault(LinkedHashMap())
+        } else {
+            LinkedHashMap()
         }
-        return result
+        cachedIconPreviews = map
+        return map
     }
 
-    private fun serializeProfile(profile: NavProfile): JSONObject {
-        return JSONObject().apply {
-            put("id", profile.id)
-            put("packageName", profile.packageName)
-            put("displayName", profile.displayName)
-            put("source", profile.source)
-            put("enabled", profile.enabled)
-            put("minVersionCode", profile.minVersionCode ?: JSONObject.NULL)
-            put("maxVersionCode", profile.maxVersionCode ?: JSONObject.NULL)
-            put("exactVersionName", profile.exactVersionName ?: JSONObject.NULL)
-            put("capturedVersionCode", profile.capturedVersionCode ?: JSONObject.NULL)
-            put("capturedVersionName", profile.capturedVersionName ?: JSONObject.NULL)
-            put("forwardCustomImage", profile.forwardCustomImage)
-            put("distanceFields", JSONArray(profile.distanceFields))
-            put("roadFields", JSONArray(profile.roadFields))
-            put("turnFields", JSONArray(profile.turnFields))
-            put(
-                "keywordRules",
-                JSONArray().apply {
-                    profile.keywordRules.forEach { rule ->
-                        put(
-                            JSONObject().apply {
-                                put("keyword", rule.keyword)
-                                put("type", rule.type.name)
-                                put("side", rule.side.name)
-                            }
-                        )
-                    }
-                }
-            )
-            put(
-                "iconHashMap",
-                JSONObject().apply {
-                    profile.iconHashMap.forEach { (hash, spec) ->
-                        put(
-                            hash,
-                            JSONObject().apply {
-                                put("type", spec.type.name)
-                                put("side", spec.side.name)
-                            }
-                        )
-                    }
-                }
-            )
+    private fun saveIconPreviewsLocked(context: Context, previews: Map<String, String>) {
+        runCatching {
+            File(context.filesDir, ICON_PREVIEWS_FILE).writeText(NavProfileTransfer.toPrettyJson(previews))
+        }.onFailure { e ->
+            Log.w(TAG, "Failed to write $ICON_PREVIEWS_FILE", e)
         }
-    }
-
-    private fun optNullableLong(obj: JSONObject, key: String): Long? {
-        if (!obj.has(key) || obj.isNull(key)) return null
-        return obj.optLong(key)
-    }
-
-    private fun optNullableString(obj: JSONObject, key: String): String? {
-        if (!obj.has(key) || obj.isNull(key)) return null
-        return obj.optString(key).takeIf { it.isNotBlank() }
-    }
-
-    private fun optStringList(arr: JSONArray?, fallback: List<String>): List<String> {
-        if (arr == null || arr.length() == 0) return fallback
-        val list = mutableListOf<String>()
-        for (i in 0 until arr.length()) {
-            arr.optString(i).takeIf { it.isNotBlank() }?.let { list.add(it) }
-        }
-        return if (list.isEmpty()) fallback else list
     }
 }

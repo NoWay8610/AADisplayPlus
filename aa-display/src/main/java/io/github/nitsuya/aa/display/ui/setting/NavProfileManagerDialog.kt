@@ -251,6 +251,9 @@ object NavProfileManagerDialog {
                 val t = fmt.format(Date(s.timestampMs))
                 buildString {
                     append("[$t] v=${s.versionName ?: "-"} (${s.versionCode ?: "-"})\n")
+                    if (!s.source.isNullOrBlank() || !s.matchedBy.isNullOrBlank()) {
+                        append("source: ${s.source ?: "-"} / match: ${s.matchedBy ?: "-"}\n")
+                    }
                     if (!s.title.isNullOrBlank()) append("title: ${s.title}\n")
                     if (!s.text.isNullOrBlank()) append("text: ${s.text}\n")
                     if (!s.subText.isNullOrBlank()) append("subText: ${s.subText}\n")

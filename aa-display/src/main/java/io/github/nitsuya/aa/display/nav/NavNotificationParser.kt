@@ -11,8 +11,22 @@ object NavNotificationParser {
     private val TIME_M_JA = Regex("""(\d+)\s*分""")
     private val TIME_HM_EN = Regex("""(\d+)\s*(?:hr|hrs|hour|hours)\s*(?:(\d+)\s*(?:min|mins|m))?""", RegexOption.IGNORE_CASE)
     private val TIME_M_EN = Regex("""(\d+)\s*(?:min|mins|minute|minutes)(?![a-zA-Z])""", RegexOption.IGNORE_CASE)
-    private val SONOSAKI_ARTIFACT_REGEX = Regex("""(?:その先|そのさき)(?:\s*[A-Za-z0-9|｜↑↓←→↗↖↘↙・\-ア])?(?=\s|$)""")
+    private val SONOSAKI_ARTIFACT_REGEX = Regex("""(?:その先|そのさき)(?:\s*[A-Za-z0-9|｜↑↓←→↗↖↘↙・\-ぁ-んァ-ヶ])?(?=\s|$)""")
     private val NOISE_ONLY_ROAD_REGEX = Regex("""^[\d.,\s\-+|｜/]+$""")
+    private val OCR_LEADING_ZERO_DIST_REGEX = Regex(
+        """(?<![A-Za-z0-9])[Oo〇](?=\s*(?:km|キロメートル|キロ|m|メートル)(?![a-zA-Z]))""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val OCR_TRAILING_ZERO_DIST_REGEX = Regex(
+        """(?<=\d)[Oo〇]+(?=\d*\s*(?:km|キロメートル|キロ|m|メートル)(?![a-zA-Z]))""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val OCR_IC_MISREAD_I_REGEX = Regex(
+        """([\u4E00-\u9FFFぁ-んァ-ヶ])(?:[|｜l1]|I\s+)C(?=$|\s|[（()）,、・]|入口|出口|ランプ|方面)"""
+    )
+    private val OCR_IC_MISSING_I_REGEX = Regex(
+        """([\u4E00-\u9FFFぁ-んァ-ヶ]{2,})C(?=$|\s|[（()）,、・]|入口|出口|ランプ|方面)"""
+    )
 
     private val BUILTIN_TURN_RULES: List<Pair<Regex, NavTurnSpec>> = listOf(
         // U-turn
@@ -80,9 +94,17 @@ object NavNotificationParser {
         return sb.toString().trim()
     }
 
+    fun normalizeOcrArtifacts(raw: String): String {
+        var text = OCR_LEADING_ZERO_DIST_REGEX.replace(raw, "0")
+        text = OCR_TRAILING_ZERO_DIST_REGEX.replace(text) { "0".repeat(it.value.length) }
+        text = OCR_IC_MISREAD_I_REGEX.replace(text, "$1IC")
+        text = OCR_IC_MISSING_I_REGEX.replace(text, "$1IC")
+        return text
+    }
+
     fun parseDistance(raw: String?): NavParsedDistance? {
         if (raw.isNullOrBlank()) return null
-        val text = normalizeDigitsAndSpaces(raw)
+        val text = normalizeOcrArtifacts(normalizeDigitsAndSpaces(raw))
         val match = DISTANCE_REGEX.find(text) ?: return null
         val value = match.groupValues[1].toDoubleOrNull() ?: return null
         if (!value.isFinite() || value < 0.0) return null
@@ -169,15 +191,58 @@ object NavNotificationParser {
         else -> false
     }
 
+    const val DEFAULT_ICON_HASH_MAX_HAMMING = 4
+
+    fun hammingDistanceHex64(a: String, b: String): Int? {
+        val normA = a.trim()
+        val normB = b.trim()
+        if (normA.length != 16 || normB.length != 16) return null
+        val va = normA.toULongOrNull(16) ?: return null
+        val vb = normB.toULongOrNull(16) ?: return null
+        return (va xor vb).countOneBits()
+    }
+
+    fun matchIconHash(
+        hash: String?,
+        iconHashMap: Map<String, NavTurnSpec>,
+        maxHammingDistance: Int = DEFAULT_ICON_HASH_MAX_HAMMING,
+    ): Pair<NavTurnSpec, Int>? {
+        val normHash = hash?.trim()?.lowercase()?.takeIf { it.isNotEmpty() } ?: return null
+        if (iconHashMap.isEmpty()) return null
+
+        iconHashMap[normHash]?.let { return it to 0 }
+        iconHashMap[hash.trim()]?.let { return it to 0 }
+
+        var bestDist = Int.MAX_VALUE
+        var bestSpec: NavTurnSpec? = null
+        var ambiguous = false
+
+        for ((candidateHash, spec) in iconHashMap) {
+            val dist = hammingDistanceHex64(normHash, candidateHash) ?: continue
+            if (dist > maxHammingDistance) continue
+            when {
+                dist < bestDist -> {
+                    bestDist = dist
+                    bestSpec = spec
+                    ambiguous = false
+                }
+                dist == bestDist && spec != bestSpec -> {
+                    ambiguous = true
+                }
+            }
+        }
+        return if (!ambiguous && bestSpec != null) bestSpec to bestDist else null
+    }
+
     fun parse(snapshot: NavNotificationSnapshot, profile: NavProfile?): NavParsedGuidance? {
         var matchedBy = ""
         var turnSpec: NavTurnSpec? = null
 
         val hash = snapshot.iconHash
         if (!hash.isNullOrBlank() && profile != null) {
-            profile.iconHashMap[hash]?.let {
-                turnSpec = it
-                matchedBy = "iconHash"
+            matchIconHash(hash, profile.iconHashMap)?.let { (spec, dist) ->
+                turnSpec = spec
+                matchedBy = if (dist == 0) "iconHash" else "iconHashNear:$dist"
             }
         }
 
@@ -291,7 +356,7 @@ object NavNotificationParser {
     }
 
     private fun cleanRoadCandidate(raw: String): String {
-        var text = normalizeDigitsAndSpaces(raw)
+        var text = normalizeOcrArtifacts(normalizeDigitsAndSpaces(raw))
         text = DISTANCE_REGEX.replace(text, " ")
         text = TIME_HM_JA.replace(text, " ")
         text = TIME_M_JA.replace(text, " ")

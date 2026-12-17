@@ -19,6 +19,7 @@ import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.ActivitySettingsBinding
 import io.github.nitsuya.aa.display.nav.NavCustomIconStore
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
+import io.github.nitsuya.aa.display.nav.NavProfileStore
 import io.github.nitsuya.aa.display.service.MediaNotificationListenerService
 import io.github.nitsuya.aa.display.service.NavAccessibilityService
 import io.github.nitsuya.aa.display.util.AADisplayConfig
@@ -26,6 +27,9 @@ import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
 import io.github.nitsuya.template.bases.runIO
 import io.github.nitsuya.template.bases.runMain
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 
 class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsBinding::class.java) {
@@ -60,6 +64,74 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                         updateCustomBitmapPreferences()
                         Toast.makeText(requireContext(), R.string.toast_car_nav_custom_bitmap_import_failed, Toast.LENGTH_LONG).show()
                     }
+                }
+            }
+        }
+
+        private val exportNavDataLauncher = registerForActivityResult(
+            ActivityResultContracts.CreateDocument("application/json")
+        ) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val ctx = context ?: return@registerForActivityResult
+            runIO {
+                val ok = runCatching {
+                    val json = NavProfileStore.buildExportBundleJson(ctx)
+                    ctx.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(json.toByteArray(Charsets.UTF_8))
+                    } ?: error("Failed to open output stream")
+                }.isSuccess
+                runMain {
+                    if (!isAdded) return@runMain
+                    val msgRes = if (ok) {
+                        R.string.toast_car_nav_export_success
+                    } else {
+                        R.string.toast_car_nav_export_failed
+                    }
+                    Toast.makeText(requireContext(), msgRes, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+
+        private val importNavProfileLauncher = registerForActivityResult(
+            ActivityResultContracts.OpenDocument()
+        ) { uri ->
+            if (uri == null) return@registerForActivityResult
+            val ctx = context ?: return@registerForActivityResult
+            runIO {
+                val result = runCatching {
+                    val rawJson = ctx.contentResolver.openInputStream(uri)?.use { stream ->
+                        stream.bufferedReader(Charsets.UTF_8).readText()
+                    } ?: error("Failed to open input stream")
+                    NavProfileStore.importProfilesFromJson(ctx, rawJson)
+                }.getOrElse { e ->
+                    io.github.nitsuya.aa.display.nav.NavImportResult(
+                        importedProfiles = emptyList(),
+                        errorMessage = e.message ?: e.javaClass.simpleName,
+                    )
+                }
+                runMain {
+                    if (!isAdded) return@runMain
+                    val importedCount = result.importedProfiles.size
+                    val message = when {
+                        importedCount > 0 && result.skippedExcludedCount > 0 -> getString(
+                            R.string.toast_car_nav_import_success_with_skipped,
+                            importedCount,
+                            result.skippedExcludedCount,
+                        )
+                        importedCount > 0 -> getString(
+                            R.string.toast_car_nav_import_success,
+                            importedCount,
+                        )
+                        result.skippedExcludedCount > 0 -> getString(
+                            R.string.toast_car_nav_import_excluded_only,
+                            result.skippedExcludedCount,
+                        )
+                        else -> getString(
+                            R.string.toast_car_nav_import_failed,
+                            result.errorMessage ?: "Invalid JSON",
+                        )
+                    }
+                    Toast.makeText(requireContext(), message, Toast.LENGTH_LONG).show()
                 }
             }
         }
@@ -178,6 +250,15 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             }
             findPreference<Preference>("CarNavProfileManager")?.setOnPreferenceClickListener {
                 NavProfileManagerDialog.show(requireContext())
+                true
+            }
+            findPreference<Preference>("CarNavExportData")?.setOnPreferenceClickListener {
+                val ts = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+                exportNavDataLauncher.launch("aadisplay_nav_feedback_$ts.json")
+                true
+            }
+            findPreference<Preference>("CarNavImportProfile")?.setOnPreferenceClickListener {
+                importNavProfileLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
                 true
             }
             findPreference<Preference>("CarNavAccessibilityAccess")?.setOnPreferenceClickListener {

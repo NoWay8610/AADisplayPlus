@@ -266,6 +266,18 @@
             app:iconSpaceReserved="false"/>
 
         <Preference
+            app:key="CarNavExportData"
+            app:title="@string/pref_car_nav_export_data_title"
+            app:summary="@string/pref_car_nav_export_data_summary"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
+            app:key="CarNavImportProfile"
+            app:title="@string/pref_car_nav_import_profile_title"
+            app:summary="@string/pref_car_nav_import_profile_summary"
+            app:iconSpaceReserved="false"/>
+
+        <Preference
             app:key="CarNavAccessibilityAccess"
             app:title="@string/pref_car_nav_accessibility_access_title"
             app:iconSpaceReserved="false"/>
@@ -323,11 +335,11 @@
         <Preference
             app:key="GithubLink"
             app:title="@string/pref_github_link_title"
-            app:summary="github.com/Masterain98/AADisplay-101"
+            app:summary="github.com/NoWay8610/AADisplayPlus"
             app:iconSpaceReserved="false">
             <intent
                 android:action="android.intent.action.VIEW"
-                android:data="https://github.com/Masterain98/AADisplay-101"/>
+                android:data="https://github.com/NoWay8610/AADisplayPlus"/>
         </Preference>
 
     </PreferenceCategory>
@@ -336,6 +348,16 @@
         app:key="CategoryCredit"
         app:title="@string/pref_category_credit_title"
         app:iconSpaceReserved="false">
+
+        <Preference
+            app:key="UpstreamAADisplay101"
+            app:title="Masterain98/AADisplay-101"
+            app:summary="@string/pref_upstream_101_summary"
+            app:iconSpaceReserved="false">
+            <intent
+                android:action="android.intent.action.VIEW"
+                android:data="https://github.com/Masterain98/AADisplay-101"/>
+        </Preference>
 
         <Preference
             app:key="UpstreamKoala"

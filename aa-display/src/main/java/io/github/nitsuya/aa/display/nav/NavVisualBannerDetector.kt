@@ -592,7 +592,9 @@ object NavVisualBannerDetector {
         if (rawText.isBlank()) return "" to null
         val cleanedLines = rawText.lineSequence()
             .map { line ->
-                val norm = NavNotificationParser.normalizeDigitsAndSpaces(line)
+                val norm = NavNotificationParser.normalizeOcrArtifacts(
+                    NavNotificationParser.normalizeDigitsAndSpaces(line),
+                )
                 SONOSAKI_LINE_REGEX.replace(norm, "").trim()
             }
             .filter { it.isNotEmpty() }

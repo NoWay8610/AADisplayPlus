@@ -8,6 +8,8 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import io.github.nitsuya.aa.display.BuildConfig
+import io.github.nitsuya.aa.display.nav.NavCaptureSource
+import io.github.nitsuya.aa.display.nav.NavExcludedPackages
 import io.github.nitsuya.aa.display.nav.NavIconHasher
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.nav.NavNotificationSnapshot
@@ -43,7 +45,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (!NavNotificationBus.isActive() || sbn == null) return
         val pkg = sbn.packageName ?: return
-        if (pkg == BuildConfig.APPLICATION_ID || pkg == AA_PACKAGE) return
+        if (pkg == BuildConfig.APPLICATION_ID || pkg == AA_PACKAGE || NavExcludedPackages.isExcluded(pkg)) return
 
         val notification = sbn.notification ?: return
         val extras = notification.extras ?: return
@@ -65,6 +67,11 @@ class MediaNotificationListenerService : NotificationListenerService() {
             null
         }
         val iconHash = NavIconHasher.computeDHash(iconBitmap)
+        val previewBase64 = if (NavNotificationBus.captureEnabled && iconBitmap != null) {
+            NavIconHasher.encodePreviewPngBase64(iconBitmap)
+        } else {
+            null
+        }
         val ver = resolvePackageVersion(pkg)
 
         val snapshot = NavNotificationSnapshot(
@@ -80,6 +87,8 @@ class MediaNotificationListenerService : NotificationListenerService() {
             iconHash = iconHash,
             hasIcon = iconBitmap != null,
             postedAtMs = System.currentTimeMillis(),
+            captureSource = NavCaptureSource.NOTIFICATION,
+            iconPreviewPngBase64 = previewBase64,
         )
         NavNotificationBus.dispatchPosted(snapshot, iconBitmap)
     }
@@ -87,7 +96,7 @@ class MediaNotificationListenerService : NotificationListenerService() {
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
         if (!NavNotificationBus.isActive() || sbn == null) return
         val pkg = sbn.packageName ?: return
-        if (pkg == BuildConfig.APPLICATION_ID || pkg == AA_PACKAGE) return
+        if (pkg == BuildConfig.APPLICATION_ID || pkg == AA_PACKAGE || NavExcludedPackages.isExcluded(pkg)) return
         NavNotificationBus.dispatchRemoved(pkg, sbn.key ?: pkg)
     }
 

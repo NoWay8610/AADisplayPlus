@@ -1,10 +1,10 @@
-# AGENTS.md — AADisplay-101 LSPosed Module Development Guide
+# AGENTS.md — AADisplayPlus LSPosed Module Development Guide
 
 This file defines the repository-specific rules for coding agents and contributors. It applies to the entire repository unless a more specific `AGENTS.md` exists in a subdirectory.
 
 ## 1. Project Mission and Risk Profile
 
-AADisplay-101 is an Android 12+ Xposed/LSPosed module that mirrors applications to Android Auto through a virtual display. It runs code inside privileged and third-party processes, including `system_server` and Android Auto. A hook failure can boot-loop the device, repeatedly crash Android Auto, or break unrelated framework behavior.
+AADisplayPlus is an Android 12+ Xposed/LSPosed module (forked directly from `Masterain98/AADisplay-101`) that mirrors applications to Android Auto through a virtual display. It runs code inside privileged and third-party processes, including `system_server` and Android Auto. A hook failure can boot-loop the device, repeatedly crash Android Auto, or break unrelated framework behavior.
 
 Treat every hook change as systems code:
 
@@ -14,7 +14,7 @@ Treat every hook change as systems code:
 - Do not claim compatibility without testing the affected Android and Android Auto versions.
 - Keep ordinary application code independent from injected-process state whenever possible.
 
-The user-facing product name is **AADisplay-101**. The application ID is `com.aadisplay101.app`. The Kotlin/Java namespace remains `io.github.nitsuya.aa.display` for source compatibility; do not rename either identifier casually.
+The user-facing product name is **AADisplayPlus**. The application ID is `com.aadisplayplus.app`. The Kotlin/Java namespace remains `io.github.nitsuya.aa.display` for source compatibility; do not rename either identifier casually.
 
 ## 2. Repository Map and Toolchain
 
@@ -24,11 +24,15 @@ The user-facing product name is **AADisplay-101**. The application ID is `com.aa
 | `aa-display/src/main/java/.../xposed/` | libxposed entry point, runtime adapters, config bridge, Binder bridge, and hooks |
 | `aa-display/src/main/java/.../xposed/hook/aa/` | Android Auto process-specific hooks |
 | `aa-display/src/main/java/.../ui/` | Module application and Android Auto UI |
+| `aa-display/src/main/java/.../nav/` | Navigation cluster parsing, profile matching, OCR/UI normalization, and JSON transfer |
+| `aa-display/src/main/assets/nav_profiles.json` | Built-in per-app navigation profiles for car cluster relay |
 | `aa-display/src/main/aidl/` | Cross-process Binder contracts |
 | `aa-display/src/main/resources/META-INF/xposed/` | API 101 module metadata, entry point, and static scope |
 | `lib-stub/` | Compile-only hidden Android framework stubs; never runtime implementation code |
-| `.github/scripts/generate_release_version.py` | CI calendar version allocation |
-| `.github/workflows/release.yml` | Signed, immutable GitHub release pipeline |
+| `aa-display/local-version.properties` | Auto-incremented local version name (`major.minor.patch`) and `versionCode` |
+| `tools/dhu-routes/` | GPX test routes and PowerShell DHU playback tooling |
+| `.github/scripts/generate_release_version.py` | Legacy upstream CI calendar version script (unused for manual local releases) |
+| `.github/workflows/release.yml` | Legacy upstream GitHub Actions release workflow (unused for manual local releases) |
 
 Current build baseline:
 
@@ -71,7 +75,7 @@ After **any successful APK push or install to a device**, stop the workflow imme
 
 Ask the user to reboot the phone and reconnect ADB and Android Auto as applicable. Use the available user-question mechanism, or ask directly:
 
-> AADisplay-101 has been installed on the device. Because it hooks Android system processes, the phone must be rebooted before this build can be tested. Please reboot the phone, reconnect ADB / Android Auto, and confirm when it is ready.
+> AADisplayPlus has been installed on the device. Because it hooks Android system processes, the phone must be rebooted before this build can be tested. Please reboot the phone, reconnect ADB / Android Auto, and confirm when it is ready.
 
 Do not run post-install functional checks, launch DHU, collect conclusions, or make a second installation until the user confirms that the device has rebooted and reconnected. Never reboot the user's phone without explicit permission.
 
@@ -266,7 +270,7 @@ Add checks according to the changed surface:
 .\gradlew.bat clean :aa-display:verifyDebugXposedMetadata
 ```
 
-There is currently no established automated test suite in the repository. Do not describe a build-only check as comprehensive testing. New pure logic—signature selection, configuration parsing, compatibility branching, or Binder-independent transformations—should receive unit tests when practical. Device-only hook behavior requires device validation.
+JVM unit tests under `aa-display/src/test/` cover pure policy, parsing, profile transfer, and hook-resolution logic; run `:aa-display:testDebugUnitTest` alongside `:aa-display:verifyDebugXposedMetadata`. Do not describe a build-only or JVM-only check as comprehensive testing. New pure logic—signature selection, configuration parsing, compatibility branching, or Binder-independent transformations—should receive unit tests when practical. Device-only hook behavior requires device validation.
 
 Before handing off any change:
 
@@ -344,16 +348,14 @@ If only one device/version is available, state that limitation. Do not convert a
 
 ## 10. Release Discipline
 
-Releases are triggered only by manually running the Release workflow. CI generates `year.month.day.index` versions using Asia/Taipei (UTC+8), with the daily index starting at zero. Existing tags and release drafts occupy indices. The workflow serializes allocation through publication and passes `AADISPLAY_VERSION_NAME` / `AADISPLAY_VERSION_CODE` to Gradle; local builds use development defaults. The manual `prerelease` input defaults to true. There is no `version.conf` and pushes do not trigger releases.
+Releases are built locally by the maintainer and uploaded manually rather than produced by automated CI builds. Unless `AADISPLAY_VERSION_NAME` and `AADISPLAY_VERSION_CODE` are explicitly provided via environment variables, Gradle reads `aa-display/local-version.properties` and automatically increments `versionPatch` and `versionCode` after each successful `assembleDebug` or `assembleRelease` build.
 
-- Change the version allocation policy or trigger the release workflow only when the user explicitly requests it.
-- `VERSION_CODE` must increase monotonically; `VERSION_NAME` must produce a new `v<VERSION_NAME>` tag.
-- Never use local debug signing for a release claim.
+- Change the version allocation policy or run release builds/uploads only when the user explicitly requests it.
+- `VERSION_CODE` must increase monotonically across distributed builds.
+- Never use local debug signing for a release claim; release builds must use the user's configured release keystore (`ANDROID_KEYSTORE_*`).
 - Never expose, print, copy into the repository, or request the contents of signing secrets.
-- Do not manually create or mutate an immutable release outside the authorized CI workflow.
-- Before an authorized release, run the debug validation ladder and ensure release packaging changes have CI-equivalent review.
-
-The authoritative release build is produced by GitHub Actions with the configured keystore. A locally assembled APK is a validation artifact unless the user explicitly defines another distribution flow.
+- Never create Git tags, push branches, or publish/mutate GitHub releases unless the user explicitly authorizes it.
+- Before a release build, run the debug validation ladder (`:aa-display:testDebugUnitTest`, `:aa-display:verifyDebugXposedMetadata`) and verify the release APK metadata (`:aa-display:verifyReleaseXposedMetadata`).
 
 ## 11. Definition of Done
 

@@ -10,10 +10,10 @@ import android.support.car.CarAppFocusManager
 import android.support.car.navigation.CarNavigationInstrumentCluster
 import android.support.car.navigation.CarNavigationStatusManager
 import android.util.Log
-import io.github.nitsuya.aa.display.nav.NavCapturedSample
 import io.github.nitsuya.aa.display.nav.NavClusterCommandPolicy
 import io.github.nitsuya.aa.display.nav.NavCustomIconAtlas
 import io.github.nitsuya.aa.display.nav.NavCustomIconStore
+import io.github.nitsuya.aa.display.nav.NavExcludedPackages
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.nav.NavNotificationParser
 import io.github.nitsuya.aa.display.nav.NavNotificationSnapshot
@@ -319,6 +319,7 @@ class CarNavigationBridge(
 
     private fun handlePostedNotification(snapshot: NavNotificationSnapshot, iconBitmap: Bitmap?) {
         if (!relayEnabled && !captureEnabled) return
+        if (NavExcludedPackages.isExcluded(snapshot.packageName)) return
 
         val profile = NavProfileStore.resolveProfile(
             context = context,
@@ -329,24 +330,7 @@ class CarNavigationBridge(
         val parsed = NavNotificationParser.parse(snapshot, profile)
 
         if (captureEnabled && (profile != null || parsed != null || NavNotificationParser.looksLikeNavigationNotification(snapshot))) {
-            val summary = parsed?.let {
-                "${it.turnDebugLabel()} (${it.turnType.name}/${it.turnSide.name}) ${it.distanceMeters}m ${it.roadName}"
-            }
-            NavProfileStore.recordSample(
-                context,
-                NavCapturedSample(
-                    timestampMs = snapshot.postedAtMs,
-                    packageName = snapshot.packageName,
-                    versionCode = snapshot.appVersionCode,
-                    versionName = snapshot.appVersionName,
-                    title = snapshot.title,
-                    text = snapshot.text,
-                    subText = snapshot.subText,
-                    bigText = snapshot.bigText,
-                    iconHash = snapshot.iconHash,
-                    parsedSummary = summary,
-                ),
-            )
+            NavNotificationBus.recordSampleFromSnapshot(context, snapshot, parsed)
         }
 
         if (!relayEnabled || parsed == null) {
