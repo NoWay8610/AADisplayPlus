@@ -15,4 +15,10 @@
         <item>システム注入（非モック・仮の現在地不要）</item>
         <item>仮の現在地（Mock Location）</item>
     </string-array>
+
+    <string-array name="car_nav_protocol_mode_keys">
+        <item>自動判定（推奨）</item>
+        <item>v2（新方式・一部実車向け）</item>
+        <item>v1（従来方式・DHU / 旧車載器向け）</item>
+    </string-array>
 </resources>

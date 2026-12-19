@@ -20,6 +20,7 @@ import androidx.core.content.ContextCompat
 import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
 import io.github.nitsuya.aa.display.util.CarGpsPolicy
+import io.github.nitsuya.aa.display.util.CarLocationHookPolicy
 
 enum class GpsOverrideStatus {
     OFF,
@@ -74,7 +75,10 @@ class CarGpsBridge(
     private var carLocation: Location? = null
     private var carUpdateElapsedMs: Long? = null
     private var compassBearing: Float? = null
+    private var compassUpdateElapsedMs: Long? = null
     private var carSpeedMps: Float? = null
+    private var carSpeedUpdateElapsedMs: Long? = null
+    private var lastMockElapsedNanos: Long = 0L
 
     private var deviceLocation: Location? = null
     private var deviceListenerRegistered = false
@@ -153,7 +157,10 @@ class CarGpsBridge(
         carLocation = null
         carUpdateElapsedMs = null
         compassBearing = null
+        compassUpdateElapsedMs = null
         carSpeedMps = null
+        carSpeedUpdateElapsedMs = null
+        lastMockElapsedNanos = 0L
         removeAllTestProviders()
         clearSystemLocation()
         overrideStatus = if (overrideEnabled) GpsOverrideStatus.WAITING else GpsOverrideStatus.OFF
@@ -292,6 +299,10 @@ class CarGpsBridge(
     }
 
     private fun decodeLocationFromEvent(event: CarSensorEvent): Location? {
+        val nowMs = System.currentTimeMillis()
+        val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
+        val resolvedElapsedNanos = CarGpsPolicy.resolveEventElapsedNanos(event.timestamp, nowElapsedNanos)
+        val resolvedTimeMs = CarGpsPolicy.resolveWallTimeMs(nowMs, nowElapsedNanos, resolvedElapsedNanos)
         val decoded = CarGpsPolicy.decodeCarLocation(event.intValues, event.floatValues)
         if (decoded != null) {
             return Location("Car-GPS").apply {
@@ -301,19 +312,24 @@ class CarGpsBridge(
                 decoded.altitude?.let { altitude = it }
                 decoded.speed?.let { speed = it }
                 decoded.bearing?.let { bearing = it }
-                elapsedRealtimeNanos = if (event.timestamp > 0L) event.timestamp else SystemClock.elapsedRealtimeNanos()
-                time = System.currentTimeMillis()
+                elapsedRealtimeNanos = resolvedElapsedNanos
+                time = resolvedTimeMs
             }
         }
-        return runCatching { event.getLocation(null) }.getOrNull()
+        return runCatching { event.getLocation(null) }.getOrNull()?.apply {
+            val fallbackElapsed = CarGpsPolicy.resolveEventElapsedNanos(elapsedRealtimeNanos, nowElapsedNanos)
+            elapsedRealtimeNanos = fallbackElapsed
+            time = CarGpsPolicy.resolveWallTimeMs(nowMs, nowElapsedNanos, fallbackElapsed)
+        }
     }
 
     private fun handleCarSensorEvent(event: CarSensorEvent) {
+        val nowElapsedMs = SystemClock.elapsedRealtime()
         when (event.sensorType) {
             CarSensorManager.SENSOR_TYPE_LOCATION -> {
                 val loc = decodeLocationFromEvent(event) ?: return
                 carLocation = Location(loc)
-                carUpdateElapsedMs = SystemClock.elapsedRealtime()
+                carUpdateElapsedMs = nowElapsedMs
                 if (overrideEnabled) {
                     applyOverrideLocation(loc)
                 }
@@ -321,12 +337,16 @@ class CarGpsBridge(
             }
             CarSensorManager.SENSOR_TYPE_COMPASS -> {
                 val data = runCatching { event.compassData }.getOrNull() ?: return
-                compassBearing = CarGpsPolicy.normalizeBearing(data.bearing)
+                val normalized = CarGpsPolicy.normalizeBearing(data.bearing)
+                compassBearing = normalized
+                compassUpdateElapsedMs = if (normalized != null) nowElapsedMs else null
                 emitSnapshot()
             }
             CarSensorManager.SENSOR_TYPE_CAR_SPEED -> {
                 val data = runCatching { event.carSpeedData }.getOrNull() ?: return
-                carSpeedMps = data.carSpeed.takeIf { it.isFinite() && it >= 0f }
+                val speed = data.carSpeed.takeIf { it.isFinite() && it >= 0f }
+                carSpeedMps = speed
+                carSpeedUpdateElapsedMs = if (speed != null) nowElapsedMs else null
                 emitSnapshot()
             }
         }
@@ -351,49 +371,91 @@ class CarGpsBridge(
     private fun buildPreparedLocation(
         provider: String,
         source: Location,
-        nowMs: Long,
-        nowElapsedNanos: Long,
+        timeMs: Long,
+        elapsedRealtimeNanos: Long,
+        nowElapsedMs: Long,
     ): Location {
+        val freshCompass = if (CarGpsPolicy.isFresh(compassUpdateElapsedMs, nowElapsedMs, CarGpsPolicy.AUX_SENSOR_FRESH_MS)) {
+            compassBearing
+        } else {
+            null
+        }
+        val freshCarSpeed = if (CarGpsPolicy.isFresh(carSpeedUpdateElapsedMs, nowElapsedMs, CarGpsPolicy.AUX_SENSOR_FRESH_MS)) {
+            carSpeedMps
+        } else {
+            null
+        }
         val effectiveBearing = CarGpsPolicy.effectiveBearing(
             locationBearing = if (source.hasBearing()) source.bearing else null,
             hasLocationBearing = source.hasBearing(),
-            compassBearing = compassBearing,
+            compassBearing = freshCompass,
         )
         val effectiveSpeed = CarGpsPolicy.effectiveSpeedMps(
             locationSpeed = if (source.hasSpeed()) source.speed else null,
             hasLocationSpeed = source.hasSpeed(),
-            carSpeedMps = carSpeedMps,
+            carSpeedMps = freshCarSpeed,
         )
         return Location(provider).apply {
             latitude = source.latitude
             longitude = source.longitude
-            if (source.hasAltitude()) altitude = source.altitude
-            accuracy = if (source.hasAccuracy() && source.accuracy > 0f) source.accuracy else 5.0f
-            if (effectiveBearing != null) bearing = effectiveBearing
-            if (effectiveSpeed != null) speed = effectiveSpeed
-            time = nowMs
-            elapsedRealtimeNanos = nowElapsedNanos
+            accuracy = if (source.hasAccuracy() && source.accuracy > 0f) {
+                source.accuracy
+            } else {
+                CarLocationHookPolicy.DEFAULT_HORIZONTAL_ACCURACY_METERS
+            }
+            if (source.hasAltitude()) {
+                altitude = source.altitude
+                verticalAccuracyMeters = if (source.hasVerticalAccuracy() && source.verticalAccuracyMeters > 0f) {
+                    source.verticalAccuracyMeters
+                } else {
+                    CarLocationHookPolicy.DEFAULT_VERTICAL_ACCURACY_METERS
+                }
+            }
+            if (effectiveBearing != null) {
+                bearing = effectiveBearing
+                bearingAccuracyDegrees = if (source.hasBearingAccuracy() && source.bearingAccuracyDegrees > 0f) {
+                    source.bearingAccuracyDegrees
+                } else {
+                    CarLocationHookPolicy.DEFAULT_BEARING_ACCURACY_DEGREES
+                }
+            }
+            if (effectiveSpeed != null) {
+                speed = effectiveSpeed
+                speedAccuracyMetersPerSecond = if (source.hasSpeedAccuracy() && source.speedAccuracyMetersPerSecond > 0f) {
+                    source.speedAccuracyMetersPerSecond
+                } else {
+                    CarLocationHookPolicy.DEFAULT_SPEED_ACCURACY_MPS
+                }
+            }
+            time = timeMs
+            this.elapsedRealtimeNanos = elapsedRealtimeNanos
             isMock = false
         }
     }
 
     private fun applyOverrideLocation(source: Location) {
+        val nowMs = System.currentTimeMillis()
+        val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
+        val nowElapsedMs = SystemClock.elapsedRealtime()
         if (overrideMode == CarGpsOverrideMode.SYSTEM) {
             if (activeTestProviders.isNotEmpty()) {
                 removeAllTestProviders()
             }
+            val resolvedElapsed = CarGpsPolicy.resolveEventElapsedNanos(source.elapsedRealtimeNanos, nowElapsedNanos)
+            val resolvedTimeMs = CarGpsPolicy.resolveWallTimeMs(nowMs, nowElapsedNanos, resolvedElapsed)
             val prepared = buildPreparedLocation(
                 provider = "Car-GPS",
                 source = source,
-                nowMs = System.currentTimeMillis(),
-                nowElapsedNanos = SystemClock.elapsedRealtimeNanos(),
+                timeMs = resolvedTimeMs,
+                elapsedRealtimeNanos = resolvedElapsed,
+                nowElapsedMs = nowElapsedMs,
             )
             val ok = runCatching { CoreApi.updateCarLocation(prepared, staleTimeoutMs) }.getOrDefault(false)
             systemInjectionActive = ok
             overrideStatus = if (ok) GpsOverrideStatus.ACTIVE else GpsOverrideStatus.SYSTEM_UNAVAILABLE
         } else {
             clearSystemLocation()
-            injectMockLocation(source)
+            injectMockLocation(source, nowMs, nowElapsedNanos, nowElapsedMs)
         }
     }
 
@@ -403,16 +465,32 @@ class CarGpsBridge(
         runCatching { CoreApi.clearCarLocation() }
     }
 
-    private fun injectMockLocation(source: Location) {
+    private fun injectMockLocation(
+        source: Location,
+        nowMs: Long,
+        nowElapsedNanos: Long,
+        nowElapsedMs: Long,
+    ) {
         val manager = locationManager ?: return
-        val nowMs = System.currentTimeMillis()
-        val nowElapsedNanos = SystemClock.elapsedRealtimeNanos()
+        val timestamps = CarLocationHookPolicy.resolveInjectedTimestamps(
+            sourceElapsedNanos = source.elapsedRealtimeNanos,
+            nowMs = nowMs,
+            nowElapsedNanos = nowElapsedNanos,
+            lastInjectedElapsedNanos = lastMockElapsedNanos,
+        )
+        lastMockElapsedNanos = timestamps.elapsedRealtimeNanos
 
         var anySuccess = false
         for (provider in MOCK_PROVIDERS) {
             try {
                 ensureTestProvider(manager, provider)
-                val mockLoc = buildPreparedLocation(provider, source, nowMs, nowElapsedNanos)
+                val mockLoc = buildPreparedLocation(
+                    provider = provider,
+                    source = source,
+                    timeMs = timestamps.timeMs,
+                    elapsedRealtimeNanos = timestamps.elapsedRealtimeNanos,
+                    nowElapsedMs = nowElapsedMs,
+                )
                 manager.setTestProviderLocation(provider, mockLoc)
                 anySuccess = true
             } catch (e: SecurityException) {

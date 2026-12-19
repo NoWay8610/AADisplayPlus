@@ -129,6 +129,16 @@ class CollapsiblePreferenceCategory @JvmOverloads constructor(
             headerContainer.isFocusable = false
         }
 
+        (holder.findViewById(R.id.iv_category_icon) as? ImageView)?.apply {
+            val categoryIcon = icon
+            if (categoryIcon != null) {
+                visibility = View.VISIBLE
+                setImageDrawable(categoryIcon)
+                setColorFilter(headerFg)
+            } else {
+                visibility = View.GONE
+            }
+        }
         (holder.findViewById(android.R.id.title) as? TextView)?.setTextColor(headerFg)
         (holder.findViewById(android.R.id.summary) as? TextView)?.setTextColor(
             ColorUtils.setAlphaComponent(headerFg, 204)

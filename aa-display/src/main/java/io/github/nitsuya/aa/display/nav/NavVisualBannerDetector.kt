@@ -26,20 +26,42 @@ data class BannerRegions(
     val textRect: NormalizedRect,
 )
 
+enum class YahooBannerTheme {
+    LOCAL_BLUE,
+    HIGHWAY_GREEN,
+}
+
+data class YahooTopBanner(
+    val barBounds: NormalizedRect,
+    val arrowRect: NormalizedRect,
+    val textRect: NormalizedRect,
+    val theme: YahooBannerTheme,
+)
+
 data class ArrowAnalysis(
     val turnSpec: NavTurnSpec,
     val dHashHex: String,
     val foregroundRatio: Float,
 )
 
+data class OcrPreparedImage(
+    val pixels: IntArray,
+    val width: Int,
+    val height: Int,
+)
+
 object NavVisualBannerDetector {
+
+    const val PKG_YAHOO_CARNAVI = "jp.co.yahoo.android.apps.navi"
+
+    fun prefersVisualTopBanner(packageName: String?): Boolean = packageName == PKG_YAHOO_CARNAVI
 
     private val SONOSAKI_LINE_REGEX = Regex("""(?:その先|そのさき).*$""")
     private val TRUNCATED_PAREN_REGEX = Regex("""\s*[（(][^)）]*?(?:…|\.{1,3})\s*$""")
     private val TRAILING_OPEN_PAREN_REGEX = Regex("""\s*[（(]\s*$""")
     private val STRAY_SINGLE_DOT_REGEX = Regex("""(?<!\.)\.$""")
     private val NOISE_ONLY_ROAD_REGEX = Regex("""^[\d.,\s\-+|｜/]+$""")
-    private val EDGE_PUNCT_REGEX = Regex("""^[、,，.。・:：\-\s]+|[、,，。\s]+$""")
+    private val EDGE_PUNCT_REGEX = Regex("""^[、,，.。・·•･:：\-\s]+|[、,，。・·•･\s]+$""")
     private val DISTANCE_TOKEN_REGEX = Regex(
         """(\d+(?:\.\d+)?)\s*(km|キロメートル|キロ|mi|miles|mile|yd|yards|yard|ft|feet|foot|m|メートル)(?![a-zA-Z])""",
         RegexOption.IGNORE_CASE,
@@ -52,6 +74,30 @@ object NavVisualBannerDetector {
         return r <= 75 && g in 50..155 && b >= 150 && (b - r) >= 95 && (b - g) >= 50
     }
 
+    fun isYahooLocalBlue(argb: Int): Boolean {
+        val r = (argb ushr 16) and 0xFF
+        val g = (argb ushr 8) and 0xFF
+        val b = argb and 0xFF
+        return r <= 45 && g in 25..95 && b in 100..185 && (b - r) >= 75 && (b - g) >= 40
+    }
+
+    fun isYahooHighwayGreen(argb: Int): Boolean {
+        val r = (argb ushr 16) and 0xFF
+        val g = (argb ushr 8) and 0xFF
+        val b = argb and 0xFF
+        return r <= 45 && g in 55..135 && b <= 50 && (g - r) >= 35 && (g - b) >= 35
+    }
+
+    fun isYahooBannerBackground(argb: Int): Boolean =
+        isYahooLocalBlue(argb) || isYahooHighwayGreen(argb)
+
+    private fun isYahooExitBadgeBlue(argb: Int): Boolean {
+        val r = (argb ushr 16) and 0xFF
+        val g = (argb ushr 8) and 0xFF
+        val b = argb and 0xFF
+        return b >= 110 && (b - r) >= 40 && (b - g) >= 15
+    }
+
     fun isBannerWhite(argb: Int): Boolean {
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF
@@ -59,6 +105,216 @@ object NavVisualBannerDetector {
         val maxC = maxOf(r, g, b)
         val minC = minOf(r, g, b)
         return r >= 175 && g >= 175 && b >= 175 && (maxC - minC) <= 55
+    }
+
+    fun detectYahooTopBanner(pixels: IntArray, width: Int, height: Int): YahooTopBanner? {
+        if (width < 32 || height < 32 || pixels.size < width * height) return null
+
+        val xStart = (width * 0.12f).toInt().coerceIn(0, width - 1)
+        val xEnd = (width * 0.96f).toInt().coerceIn(xStart + 1, width)
+        val spanW = (xEnd - xStart).toFloat()
+        val scanBottom = (height * 0.22f).toInt().coerceIn(8, height)
+        val maxTop = (height * 0.045f).toInt()
+
+        fun matchRow(y: Int): Pair<YahooBannerTheme?, Float> {
+            val rowOffset = y * width
+            var blueCount = 0
+            var greenCount = 0
+            var whiteCount = 0
+            for (x in xStart until xEnd) {
+                val px = pixels[rowOffset + x]
+                when {
+                    isYahooLocalBlue(px) -> blueCount++
+                    isYahooHighwayGreen(px) -> greenCount++
+                    isBannerWhite(px) -> whiteCount++
+                }
+            }
+            val blueRatio = blueCount / spanW
+            val greenRatio = greenCount / spanW
+            val whiteRatio = whiteCount / spanW
+            return when {
+                blueRatio >= 0.55f && (blueRatio + whiteRatio) >= 0.80f -> YahooBannerTheme.LOCAL_BLUE to whiteRatio
+                greenRatio >= 0.55f && (greenRatio + whiteRatio) >= 0.80f -> YahooBannerTheme.HIGHWAY_GREEN to whiteRatio
+                else -> null to 0f
+            }
+        }
+
+        var barTop = -1
+        var theme: YahooBannerTheme? = null
+        var whiteSum = 0f
+        var rowCount = 0
+        for (y in 0..maxTop.coerceAtMost(scanBottom - 1)) {
+            val (rowTheme, whiteRatio) = matchRow(y)
+            if (rowTheme != null) {
+                barTop = y
+                theme = rowTheme
+                whiteSum += whiteRatio
+                rowCount = 1
+                break
+            }
+        }
+        if (barTop < 0 || theme == null) return null
+
+        var barBottom = barTop
+        for (y in (barTop + 1) until scanBottom) {
+            val (rowTheme, whiteRatio) = matchRow(y)
+            if (rowTheme == theme) {
+                barBottom = y
+                whiteSum += whiteRatio
+                rowCount++
+            } else {
+                break
+            }
+        }
+
+        val barH = barBottom - barTop + 1
+        val relBarH = barH.toFloat() / height.toFloat()
+        if (relBarH !in 0.045f..0.18f) return null
+
+        val avgWhiteRatio = whiteSum / rowCount.coerceAtLeast(1)
+        if (avgWhiteRatio !in 0.004f..0.45f) return null
+
+        val isThemeBg: (Int) -> Boolean = when (theme) {
+            YahooBannerTheme.LOCAL_BLUE -> ::isYahooLocalBlue
+            YahooBannerTheme.HIGHWAY_GREEN -> ::isYahooHighwayGreen
+        }
+
+        // Measure protruding top-left arrow box below the main text bar
+        val probeW = (barH * 1.30f).toInt().coerceIn(4, width)
+        val maxArrowBottom = minOf(height - 1, barTop + (barH * 1.95f).toInt())
+        var arrowBottom = barBottom
+        for (y in (barBottom + 1)..maxArrowBottom) {
+            val rowOffset = y * width
+            var bgCount = 0
+            var whiteCount = 0
+            for (x in 0 until probeW) {
+                val px = pixels[rowOffset + x]
+                when {
+                    isThemeBg(px) -> bgCount++
+                    isBannerWhite(px) -> whiteCount++
+                }
+            }
+            val bgRatio = bgCount.toFloat() / probeW.toFloat()
+            val fillRatio = (bgCount + whiteCount).toFloat() / probeW.toFloat()
+            if (bgRatio >= 0.55f && fillRatio >= 0.72f) {
+                arrowBottom = y
+            } else {
+                break
+            }
+        }
+
+        val arrowH = (arrowBottom - barTop + 1).coerceAtLeast(barH)
+        val minArrowRight = maxOf((barH * 0.80f).toInt(), (arrowH * 0.80f).toInt()).coerceAtLeast(4)
+        val maxArrowRight = minOf(
+            (arrowH * 1.25f).toInt().coerceAtLeast(minArrowRight),
+            (width * 0.30f).toInt().coerceAtLeast(minArrowRight),
+        )
+        val defaultSquareRight = (arrowH * 1.08f).toInt().coerceIn(minArrowRight, maxArrowRight)
+        val maxLeftOffset = (width * 0.02f).toInt().coerceAtLeast(2)
+        val arrowRight: Int = if (arrowBottom >= barBottom + 2) {
+            val scanXLimit = minOf(width, maxArrowRight + (arrowH * 0.35f).toInt())
+            val protTop = barBottom + 1
+            val protH = (arrowBottom - protTop + 1).toFloat()
+            var runStart = -1
+            var runEnd = -1
+            val innerWhiteLimit = (minArrowRight * 0.70f).toInt()
+            for (x in 0 until scanXLimit) {
+                var bgCount = 0
+                var whiteCount = 0
+                for (y in protTop..arrowBottom) {
+                    val px = pixels[y * width + x]
+                    when {
+                        isThemeBg(px) -> bgCount++
+                        isBannerWhite(px) -> whiteCount++
+                    }
+                }
+                val colMatchRatio = (bgCount + whiteCount) / protH
+                val hasThemeBg = bgCount / protH >= 0.35f || x < innerWhiteLimit
+                if (colMatchRatio >= 0.55f && hasThemeBg) {
+                    if (runStart < 0) {
+                        if (x > maxLeftOffset) break
+                        runStart = x
+                    }
+                    runEnd = x
+                } else if (runStart >= 0) {
+                    break
+                }
+            }
+            when {
+                runEnd < 0 -> defaultSquareRight
+                (runEnd + 1) > maxArrowRight -> defaultSquareRight
+                else -> (runEnd + 1).coerceIn(minArrowRight, maxArrowRight)
+            }
+        } else {
+            val barPixels = IntArray(width * barH)
+            for (y in 0 until barH) {
+                System.arraycopy(pixels, (barTop + y) * width, barPixels, y * width, width)
+            }
+            findArrowTextSplitX(barPixels, width, barH).coerceIn(minArrowRight, maxArrowRight)
+        }
+
+        val dividerPad = maxOf(1, (barH * 0.08f).toInt())
+        val bottomPad = maxOf(1, (barH * 0.08f).toInt())
+        val arrowRightPx = (arrowRight - dividerPad).coerceIn(2, width - 2)
+        val textLeftPx = (arrowRight + dividerPad).coerceIn(arrowRightPx + 1, width - 1)
+        val arrowBottomPx = (arrowBottom + 1 - bottomPad).coerceIn(barTop + 4, height)
+
+        var finalTextLeftPx = textLeftPx
+        if (theme == YahooBannerTheme.HIGHWAY_GREEN) {
+            val badgeScanEnd = minOf(width - 1, textLeftPx + (barH * 1.8f).toInt())
+            val maxBadgeStart = textLeftPx + (barH * 0.55f).toInt()
+            val minBadgeWidth = (barH * 0.25f).toInt().coerceAtLeast(2)
+            val maxBadgeWidth = (barH * 1.45f).toInt()
+            var badgeStart = -1
+            var badgeEnd = -1
+            for (x in textLeftPx..badgeScanEnd) {
+                var blueCount = 0
+                for (y in barTop..barBottom) {
+                    if (isYahooExitBadgeBlue(pixels[y * width + x])) {
+                        blueCount++
+                    }
+                }
+                if (blueCount.toFloat() / barH.toFloat() >= 0.25f) {
+                    if (badgeStart < 0) {
+                        if (x > maxBadgeStart) break
+                        badgeStart = x
+                    }
+                    badgeEnd = x
+                } else if (badgeStart >= 0) {
+                    break
+                }
+            }
+            if (badgeStart >= 0 && badgeEnd >= badgeStart) {
+                val badgeW = badgeEnd - badgeStart + 1
+                if (badgeW in minBadgeWidth..maxBadgeWidth) {
+                    finalTextLeftPx = (badgeEnd + maxOf(1, (barH * 0.08f).toInt())).coerceIn(textLeftPx, width - 1)
+                }
+            }
+        }
+
+        val wf = width.toFloat()
+        val hf = height.toFloat()
+        return YahooTopBanner(
+            barBounds = NormalizedRect(
+                left = 0f,
+                top = barTop / hf,
+                right = 1f,
+                bottom = (barBottom + 1) / hf,
+            ),
+            arrowRect = NormalizedRect(
+                left = 0f,
+                top = barTop / hf,
+                right = arrowRightPx / wf,
+                bottom = arrowBottomPx / hf,
+            ),
+            textRect = NormalizedRect(
+                left = finalTextLeftPx / wf,
+                top = barTop / hf,
+                right = 1f,
+                bottom = (barBottom + 1) / hf,
+            ),
+            theme = theme,
+        )
     }
 
     fun detectBlueBanner(pixels: IntArray, width: Int, height: Int): DetectedBanner? {
@@ -350,6 +606,26 @@ object NavVisualBannerDetector {
         }
 
         if (whiteCount < 8) return null
+        stripDetachedThinBorderLines(mask, width, height)
+
+        minX = width
+        minY = height
+        maxX = -1
+        maxY = -1
+        whiteCount = 0
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                if (mask[rowOffset + x]) {
+                    whiteCount++
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (whiteCount < 8) return null
         val tw = maxX - minX + 1
         val th = maxY - minY + 1
         if (tw < 3 || th < 3) return null
@@ -363,6 +639,86 @@ object NavVisualBannerDetector {
             dHashHex = dHashHex,
             foregroundRatio = foregroundRatio,
         )
+    }
+
+    private fun stripDetachedThinBorderLines(mask: BooleanArray, width: Int, height: Int) {
+        val total = width * height
+        val compId = IntArray(total)
+        val queue = IntArray(total)
+        val areas = ArrayList<Int>()
+        val minXs = ArrayList<Int>()
+        val maxXs = ArrayList<Int>()
+        val minYs = ArrayList<Int>()
+        val maxYs = ArrayList<Int>()
+        var nextId = 1
+
+        for (start in 0 until total) {
+            if (!mask[start] || compId[start] != 0) continue
+            var head = 0
+            var tail = 0
+            queue[tail++] = start
+            compId[start] = nextId
+            var cMinX = width
+            var cMaxX = -1
+            var cMinY = height
+            var cMaxY = -1
+            var area = 0
+            while (head < tail) {
+                val idx = queue[head++]
+                area++
+                val x = idx % width
+                val y = idx / width
+                if (x < cMinX) cMinX = x
+                if (x > cMaxX) cMaxX = x
+                if (y < cMinY) cMinY = y
+                if (y > cMaxY) cMaxY = y
+                if (x + 1 < width) {
+                    val n = idx + 1
+                    if (mask[n] && compId[n] == 0) { compId[n] = nextId; queue[tail++] = n }
+                }
+                if (x - 1 >= 0) {
+                    val n = idx - 1
+                    if (mask[n] && compId[n] == 0) { compId[n] = nextId; queue[tail++] = n }
+                }
+                if (y + 1 < height) {
+                    val n = idx + width
+                    if (mask[n] && compId[n] == 0) { compId[n] = nextId; queue[tail++] = n }
+                }
+                if (y - 1 >= 0) {
+                    val n = idx - width
+                    if (mask[n] && compId[n] == 0) { compId[n] = nextId; queue[tail++] = n }
+                }
+            }
+            areas.add(area)
+            minXs.add(cMinX)
+            maxXs.add(cMaxX)
+            minYs.add(cMinY)
+            maxYs.add(cMaxY)
+            nextId++
+        }
+
+        if (areas.size <= 1) return
+        val maxArea = areas.maxOrNull() ?: return
+        val remove = BooleanArray(areas.size + 1)
+        val maxSideEdgeW = maxOf(5, (width * 0.16f).toInt())
+        for (i in areas.indices) {
+            val area = areas[i]
+            val cw = maxXs[i] - minXs[i] + 1
+            val ch = maxYs[i] - minYs[i] + 1
+            val isThinHorizontalLine = area < maxArea * 0.25f && ch <= 3 && cw >= ch * 3
+            val touchesBottomEdge = area < maxArea * 0.25f && ch <= 2 && maxYs[i] >= height - 2
+            val touchesSideEdge = minXs[i] <= 1 || maxXs[i] >= width - 2
+            val isDetachedSideEdge = area < maxArea * 0.35f && touchesSideEdge && cw <= maxSideEdgeW
+            if (isThinHorizontalLine || touchesBottomEdge || isDetachedSideEdge) {
+                remove[i + 1] = true
+            }
+        }
+        for (idx in 0 until total) {
+            val id = compId[idx]
+            if (id > 0 && remove[id]) {
+                mask[idx] = false
+            }
+        }
     }
 
     private fun classifyArrowDirection(
@@ -424,7 +780,7 @@ object NavVisualBannerDetector {
         }
         val bottom40SplitRatio = if (bottom40Checked > 0) bottom40Split.toFloat() / bottom40Checked.toFloat() else 0f
 
-        val midLowerStart = ((th * 0.42f).toInt()).coerceIn(0, th - 1)
+        val midLowerStart = ((th * 0.56f).toInt()).coerceIn(0, th - 1)
         val midLowerEnd = ((th * 0.85f).toInt()).coerceIn(midLowerStart + 1, th)
         val midLowerMinGap = maxOf(1, (tw * 0.12f).toInt())
         var midLowerChecked = 0
@@ -452,6 +808,53 @@ object NavVisualBannerDetector {
             }
         }
 
+        val top55End = maxOf(1, (th * 0.55f).toInt()).coerceAtMost(th)
+        var barMaxRun = 0
+        for (ry in 0 until top55End) {
+            if (maxRunPerRow[ry] > barMaxRun) barMaxRun = maxRunPerRow[ry]
+        }
+        var barYCount = 0
+        var barYSum = 0f
+        for (ry in 0 until top55End) {
+            if (barMaxRun > 0 && maxRunPerRow[ry] >= barMaxRun * 0.90f) {
+                barYSum += ry.toFloat()
+                barYCount++
+            }
+        }
+        val barCenterY = if (barYCount > 0) barYSum / barYCount.toFloat() else 0f
+        var lastMidSplitRow = -1
+        for (ry in barCenterY.toInt().coerceIn(0, th - 1) until th) {
+            if (runsPerRow[ry] >= 2 && maxGapPerRow[ry] >= midLowerMinGap) {
+                lastMidSplitRow = ry
+            }
+        }
+
+        val midUpperStart = ((th * 0.22f).toInt()).coerceIn(0, th - 1)
+        val midUpperEnd = ((th * 0.55f).toInt()).coerceIn(midUpperStart + 1, th)
+        var midUpperChecked = 0
+        var midUpperSplit = 0
+        for (ry in midUpperStart until midUpperEnd) {
+            midUpperChecked++
+            if (runsPerRow[ry] >= 2 && maxGapPerRow[ry] >= midLowerMinGap) {
+                midUpperSplit++
+            }
+        }
+        val midUpperSplitRatio = if (midUpperChecked > 0) midUpperSplit.toFloat() / midUpperChecked.toFloat() else 0f
+
+        val midBotStart = ((th * 0.55f).toInt()).coerceIn(0, th - 1)
+        val midBotEnd = ((th * 0.82f).toInt()).coerceIn(midBotStart + 1, th)
+        var midBotLeft = 0
+        var midBotRight = 0
+        for (ry in midBotStart until midBotEnd) {
+            val rowOffset = (minY + ry) * stride
+            for (rx in 0 until tw) {
+                if (mask[rowOffset + minX + rx]) {
+                    if (rx < leftCut) midBotLeft++
+                    else if (rx > rightCut) midBotRight++
+                }
+            }
+        }
+
         if (bottom40SplitRatio >= 0.50f && bot15Left > 0 && bot15Right > 0) {
             val minLeg = minOf(bot15Left, bot15Right).toFloat()
             val maxLeg = maxOf(bot15Left, bot15Right).toFloat()
@@ -460,7 +863,27 @@ object NavVisualBannerDetector {
             }
         }
 
-        if (midLowerSplitRatio >= 0.30f || bottom40SplitRatio >= 0.50f) {
+        if (bottom40SplitRatio >= 0.50f &&
+            lastMidSplitRow >= th * 0.74f &&
+            midUpperSplitRatio >= 0.50f &&
+            midBotLeft > 0 &&
+            midBotRight > 0
+        ) {
+            val minMidLeg = minOf(midBotLeft, midBotRight).toFloat()
+            val maxMidLeg = maxOf(midBotLeft, midBotRight).toFloat()
+            if (minMidLeg / maxMidLeg >= 0.35f) {
+                return NavTurnSpec(NavTurnType.U_TURN, NavTurnSide.UNSPECIFIED)
+            }
+        }
+
+        val barRunRatio = barMaxRun.toFloat() / tw.coerceAtLeast(1).toFloat()
+        val isSymmetricTurnBarb = barRunRatio >= 0.72f &&
+            barCenterY >= th * 0.24f &&
+            lastMidSplitRow >= 0 &&
+            lastMidSplitRow < th * 0.72f &&
+            (lastMidSplitRow - barCenterY) <= barCenterY * 1.25f
+
+        if ((midLowerSplitRatio >= 0.30f && !isSymmetricTurnBarb) || bottom40SplitRatio >= 0.50f) {
             if (bot15Right > 0 && bot15Left <= bot15Right * 0.35f) {
                 return NavTurnSpec(NavTurnType.SHARP_TURN, NavTurnSide.LEFT)
             }
@@ -588,7 +1011,10 @@ object NavVisualBannerDetector {
         return hash.toULong().toString(16).padStart(16, '0')
     }
 
-    fun cleanBannerOcrText(rawText: String): Pair<String, String?> {
+    fun cleanBannerOcrText(
+        rawText: String,
+        dropPrefixBeforeDistance: Boolean = false,
+    ): Pair<String, String?> {
         if (rawText.isBlank()) return "" to null
         val cleanedLines = rawText.lineSequence()
             .map { line ->
@@ -611,9 +1037,17 @@ object NavVisualBannerDetector {
         }
 
         val distText = distMatch.value.replace(Regex("""\s+"""), " ").trim()
-        val rawRemainder = (text.substring(0, distMatch.range.first) + " " + text.substring(distMatch.range.last + 1))
-            .replace(Regex("""\s+"""), " ")
-            .trim()
+        val rawSuffix = EDGE_PUNCT_REGEX.replace(text.substring(distMatch.range.last + 1).trim(), "").trim()
+        val rawRemainder = if (dropPrefixBeforeDistance) {
+            rawSuffix
+        } else {
+            val rawPrefix = EDGE_PUNCT_REGEX.replace(text.substring(0, distMatch.range.first).trim(), "").trim()
+            listOf(rawPrefix, rawSuffix)
+                .filter { it.isNotEmpty() }
+                .joinToString(" ")
+                .replace(Regex("""\s+"""), " ")
+                .trim()
+        }
         val strippedTruncated = TRAILING_OPEN_PAREN_REGEX.replace(
             TRUNCATED_PAREN_REGEX.replace(rawRemainder, ""),
             "",
@@ -629,5 +1063,65 @@ object NavVisualBannerDetector {
         } else {
             distText to null
         }
+    }
+
+    fun prepareBannerTextForOcr(pixels: IntArray, width: Int, height: Int): OcrPreparedImage? {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        var minX = width
+        var minY = height
+        var maxX = -1
+        var maxY = -1
+        var fgCount = 0
+
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val px = pixels[rowOffset + x]
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                if (minOf(r, g, b) >= 130) {
+                    fgCount++
+                    if (x < minX) minX = x
+                    if (x > maxX) maxX = x
+                    if (y < minY) minY = y
+                    if (y > maxY) maxY = y
+                }
+            }
+        }
+        if (fgCount < 4 || maxX < minX || maxY < minY) return null
+
+        val cropMargin = maxOf(2, (height * 0.12f).toInt())
+        val cMinX = (minX - cropMargin).coerceAtLeast(0)
+        val cMaxX = (maxX + cropMargin).coerceAtMost(width - 1)
+        val cMinY = (minY - cropMargin).coerceAtLeast(0)
+        val cMaxY = (maxY + cropMargin).coerceAtMost(height - 1)
+        val cropW = cMaxX - cMinX + 1
+        val cropH = cMaxY - cMinY + 1
+
+        val padX = maxOf(8, (cropH * 0.40f).toInt())
+        val padY = maxOf(6, (cropH * 0.35f).toInt())
+        val outW = cropW + padX * 2
+        val outH = cropH + padY * 2
+        val out = IntArray(outW * outH) { 0xFFFFFFFF.toInt() }
+
+        for (cy in 0 until cropH) {
+            val srcRowOffset = (cMinY + cy) * width + cMinX
+            val dstRowOffset = (padY + cy) * outW + padX
+            for (cx in 0 until cropW) {
+                val px = pixels[srcRowOffset + cx]
+                val r = (px ushr 16) and 0xFF
+                val g = (px ushr 8) and 0xFF
+                val b = px and 0xFF
+                val w = minOf(r, g, b)
+                val gray = when {
+                    w <= 80 -> 255
+                    w >= 210 -> 0
+                    else -> 255 - ((w - 80) * 255) / 130
+                }
+                out[dstRowOffset + cx] = 0xFF000000.toInt() or (gray shl 16) or (gray shl 8) or gray
+            }
+        }
+        return OcrPreparedImage(out, outW, outH)
     }
 }

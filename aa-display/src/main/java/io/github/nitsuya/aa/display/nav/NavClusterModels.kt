@@ -151,10 +151,60 @@ data class ClusterTurnWire(
     val sideCode: Int,
 )
 
+enum class NavClusterProtocolMode(val configValue: String) {
+    AUTO("auto"),
+    V2("v2"),
+    V1("v1");
+
+    companion object {
+        fun fromConfig(raw: String?): NavClusterProtocolMode = when (raw?.trim()?.lowercase()) {
+            V2.configValue -> V2
+            V1.configValue -> V1
+            else -> AUTO
+        }
+    }
+}
+
+enum class NavClusterEffectiveProtocol {
+    V1,
+    V2,
+}
+
 object NavClusterCommandPolicy {
     const val DEFAULT_POLL_INTERVAL_MS = 500L
     const val MIN_POLL_INTERVAL_MS = 100L
     const val MAX_POLL_INTERVAL_MS = 5_000L
+
+    fun isEmulatorHeadunitName(headunitInfo: String?): Boolean {
+        val norm = headunitInfo?.lowercase() ?: return false
+        return norm.contains("desktop head unit") ||
+            Regex("""\bdhu\b""").containsMatchIn(norm) ||
+            norm.contains("emulator")
+    }
+
+    fun resolveEffectiveClusterProtocol(
+        mode: NavClusterProtocolMode,
+        v2BinderAvailable: Boolean,
+        isEmulatorConnection: Boolean,
+        headunitInfo: String?,
+        protocolMajor: Int?,
+        protocolMinor: Int?,
+    ): NavClusterEffectiveProtocol = when (mode) {
+        NavClusterProtocolMode.V1 -> NavClusterEffectiveProtocol.V1
+        NavClusterProtocolMode.V2 -> if (v2BinderAvailable) NavClusterEffectiveProtocol.V2 else NavClusterEffectiveProtocol.V1
+        NavClusterProtocolMode.AUTO -> when {
+            !v2BinderAvailable -> NavClusterEffectiveProtocol.V1
+            isEmulatorConnection -> NavClusterEffectiveProtocol.V1
+            isEmulatorHeadunitName(headunitInfo) -> NavClusterEffectiveProtocol.V1
+            protocolMajor != null && protocolMinor != null ->
+                if (protocolMajor > 1 || (protocolMajor == 1 && protocolMinor >= 6)) {
+                    NavClusterEffectiveProtocol.V2
+                } else {
+                    NavClusterEffectiveProtocol.V1
+                }
+            else -> NavClusterEffectiveProtocol.V2
+        }
+    }
 
     fun normalizePollIntervalMs(rawMs: Int): Long {
         if (rawMs <= 0) return DEFAULT_POLL_INTERVAL_MS
@@ -205,6 +255,91 @@ object NavClusterCommandPolicy {
         val cleaned = guidance.roadName.trim()
         if (cleaned.isNotEmpty()) return cleaned
         return guidance.turnClusterLabel().ifBlank { "案内中" }
+    }
+
+    /**
+     * Maps internal turn type/side to Android Auto v2 `com.google.android.gms.car.navigation.Maneuver.Type`
+     * integer codes verified against Gearhead 18.1 (`Lizs.h` / `Lxja.U`).
+     * Valid codes are 0..29 and 32..50; 30 and 31 are rejected by `Lxja.U` and must never be returned.
+     */
+    fun resolveV2ManeuverType(turnType: NavTurnType, turnSide: NavTurnSide): Int = when (turnType) {
+        NavTurnType.UNKNOWN -> 0
+        NavTurnType.DEPART -> 1
+        NavTurnType.NAME_CHANGE -> 2
+        NavTurnType.SLIGHT_TURN -> when (turnSide) {
+            NavTurnSide.LEFT -> 5
+            NavTurnSide.RIGHT -> 6
+            NavTurnSide.UNSPECIFIED -> 36
+        }
+        NavTurnType.TURN -> when (turnSide) {
+            NavTurnSide.LEFT -> 7
+            NavTurnSide.RIGHT -> 8
+            NavTurnSide.UNSPECIFIED -> 36
+        }
+        NavTurnType.SHARP_TURN -> when (turnSide) {
+            NavTurnSide.LEFT -> 9
+            NavTurnSide.RIGHT -> 10
+            NavTurnSide.UNSPECIFIED -> 36
+        }
+        NavTurnType.U_TURN -> when (turnSide) {
+            NavTurnSide.LEFT -> 11
+            NavTurnSide.RIGHT, NavTurnSide.UNSPECIFIED -> 12
+        }
+        NavTurnType.ON_RAMP -> when (turnSide) {
+            NavTurnSide.LEFT -> 15
+            NavTurnSide.RIGHT -> 16
+            NavTurnSide.UNSPECIFIED -> 36
+        }
+        NavTurnType.OFF_RAMP -> when (turnSide) {
+            NavTurnSide.LEFT -> 23
+            NavTurnSide.RIGHT -> 24
+            NavTurnSide.UNSPECIFIED -> 36
+        }
+        NavTurnType.FORK -> when (turnSide) {
+            NavTurnSide.LEFT -> 25
+            NavTurnSide.RIGHT -> 26
+            NavTurnSide.UNSPECIFIED -> 36
+        }
+        NavTurnType.MERGE -> when (turnSide) {
+            NavTurnSide.LEFT -> 27
+            NavTurnSide.RIGHT -> 28
+            NavTurnSide.UNSPECIFIED -> 29
+        }
+        NavTurnType.ROUNDABOUT_ENTER -> if (turnSide == NavTurnSide.RIGHT) 45 else 43
+        NavTurnType.ROUNDABOUT_EXIT -> if (turnSide == NavTurnSide.RIGHT) 46 else 44
+        NavTurnType.ROUNDABOUT_ENTER_AND_EXIT -> if (turnSide == NavTurnSide.RIGHT) 34 else 32
+        NavTurnType.STRAIGHT -> 36
+        NavTurnType.DESTINATION -> when (turnSide) {
+            NavTurnSide.LEFT -> 41
+            NavTurnSide.RIGHT -> 42
+            NavTurnSide.UNSPECIFIED -> 39
+        }
+    }
+
+    /**
+     * Formats `Distance.displayValue` (v2 SafeParcelable field 2) for cluster display.
+     */
+    fun formatDisplayDistance(displayDistanceE3: Int, distanceMeters: Int, unit: NavDistanceUnit): String {
+        if (displayDistanceE3 > 0) {
+            return when (unit) {
+                NavDistanceUnit.METERS,
+                NavDistanceUnit.FEET,
+                NavDistanceUnit.YARDS -> ((displayDistanceE3 + 500) / 1000).coerceAtLeast(1).toString()
+                NavDistanceUnit.KILOMETERS,
+                NavDistanceUnit.MILES -> {
+                    val tenths = (displayDistanceE3 + 50) / 100
+                    when {
+                        tenths >= 100 -> ((tenths + 5) / 10).toString()
+                        tenths % 10 == 0 -> (tenths / 10).toString()
+                        else -> "${tenths / 10}.${tenths % 10}"
+                    }
+                }
+            }
+        }
+        if (distanceMeters >= 0) {
+            return distanceMeters.toString()
+        }
+        return ""
     }
 }
 

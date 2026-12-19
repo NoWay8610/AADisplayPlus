@@ -97,6 +97,8 @@
     <string name="pref_media_bar_enabled_title">メディアコントロールバーを表示</string>
     <string name="pref_media_bar_enabled_summary">ミラー画面の端に曲名とプレイヤー操作バーを常時表示します</string>
     <string name="pref_media_bar_position_title">表示位置</string>
+    <string name="pref_media_bar_restore_playback_modes_title">再接続時にシャッフル・リピートを復元</string>
+    <string name="pref_media_bar_restore_playback_modes_summary">プレイヤーごとの前回のシャッフル再生・リピート再生の状態を保持し、再接続時に自動復元します</string>
     <string name="pref_media_bar_notification_access_title">通知へのアクセス権限</string>
     <string name="pref_media_bar_notification_access_granted">許可済み（再生中の曲を取得できます）</string>
     <string name="pref_media_bar_notification_access_denied">未許可（タップして通知へのアクセス設定を開きます）</string>
@@ -118,6 +120,7 @@
     <string name="pref_category_car_nav_title">車載メーター案内表示</string>
     <string name="pref_car_nav_cluster_enabled_title">車載メーターへ案内を中継</string>
     <string name="pref_car_nav_cluster_enabled_summary">ナビ通知を解析して方向・距離・道路名を車載メーターへ送信します（通知へのアクセス許可が必要）</string>
+    <string name="pref_car_nav_protocol_mode_title">車載メーター通信方式</string>
     <string name="pref_car_nav_capture_enabled_title">通知取得・自動解析モード</string>
     <string name="pref_car_nav_capture_enabled_summary">ナビアプリごとの定義生成のため通知構造を記録します</string>
     <string name="pref_car_nav_debug_enabled_title">メーター案内デバッグ表示</string>

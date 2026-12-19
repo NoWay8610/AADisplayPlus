@@ -557,4 +557,462 @@ class NavVisualBannerDetectorTest {
         assertEquals(NavTurnType.SLIGHT_TURN, leftRes.turnSpec.type)
         assertEquals(NavTurnSide.LEFT, leftRes.turnSpec.side)
     }
+
+    @Test
+    fun `detectYahooTopBanner detects dark blue local banner and stops before touching moat`() {
+        val w = 320
+        val h = 180
+        val yahooBlue = 0xFF01388B.toInt()
+        val dividerBlue = 0xFF6E9EDC.toInt()
+        val pixels = IntArray(w * h) { mapBgColor }
+
+        // Main top bar: full width, y=[0..16), with protruding top-left arrow box x=[0..22), y=[0..23)
+        fillRect(pixels, w, h, 0, 0, w, 16, yahooBlue)
+        fillRect(pixels, w, h, 0, 0, 22, 23, yahooBlue)
+        // Thin vertical separator line between arrow box and text bar
+        fillRect(pixels, w, h, 21, 0, 22, 16, dividerBlue)
+        // Left-turn white arrow inside arrow box
+        fillRect(pixels, w, h, 12, 7, 15, 19, pureWhite)
+        fillRect(pixels, w, h, 5, 6, 15, 9, pureWhite)
+        // White text inside top bar ("100m・左折")
+        fillRect(pixels, w, h, 32, 4, 120, 12, pureWhite)
+        // Dark-blue moat touching the bottom edge of the bar ONLY on the left half
+        fillRect(pixels, w, h, 26, 16, 175, 80, yahooBlue)
+
+        val detected = NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h)
+        assertNotNull("Expected Yahoo local blue top banner", detected)
+        detected!!
+        assertEquals(YahooBannerTheme.LOCAL_BLUE, detected.theme)
+        assertEquals(0f, detected.barBounds.top, 0.01f)
+        // Must stop at main banner bottom (y=16 -> 0.089), NOT absorb the moat (y=80 -> 0.444)
+        assertTrue("Expected barBounds.bottom near 16/180, got ${detected.barBounds.bottom}", detected.barBounds.bottom in 0.07f..0.11f)
+        assertTrue("Expected protruding arrowRect.bottom near 23/180, got ${detected.arrowRect.bottom}", detected.arrowRect.bottom in 0.11f..0.15f)
+        assertTrue(detected.arrowRect.right < detected.textRect.left)
+        assertTrue(detected.textRect.left in 0.06f..0.09f)
+    }
+
+    @Test
+    fun `detectYahooTopBanner detects dark green highway banner and classifies straight arrow`() {
+        val w = 320
+        val h = 180
+        val yahooGreen = 0xFF005703.toInt()
+        val dividerGreen = 0xFF66B267.toInt()
+        val pixels = IntArray(w * h) { mapBgColor }
+
+        fillRect(pixels, w, h, 0, 0, w, 16, yahooGreen)
+        fillRect(pixels, w, h, 0, 0, 22, 23, yahooGreen)
+        fillRect(pixels, w, h, 21, 0, 22, 16, dividerGreen)
+        // Straight arrow (↑)
+        fillRect(pixels, w, h, 9, 6, 12, 19, pureWhite)
+        fillRect(pixels, w, h, 6, 5, 15, 8, pureWhite)
+        // White text ("2.5km・浜崎橋JCT")
+        fillRect(pixels, w, h, 32, 4, 150, 12, pureWhite)
+
+        val detected = NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h)
+        assertNotNull("Expected Yahoo highway green top banner", detected)
+        detected!!
+        assertEquals(YahooBannerTheme.HIGHWAY_GREEN, detected.theme)
+
+        val ax0 = (detected.arrowRect.left * w).toInt()
+        val ay0 = (detected.arrowRect.top * h).toInt()
+        val ax1 = (detected.arrowRect.right * w).toInt()
+        val ay1 = (detected.arrowRect.bottom * h).toInt()
+        val aw = ax1 - ax0
+        val ah = ay1 - ay0
+        val arrowPx = IntArray(aw * ah)
+        for (y in 0 until ah) {
+            System.arraycopy(pixels, (ay0 + y) * w + ax0, arrowPx, y * aw, aw)
+        }
+        val arrowRes = NavVisualBannerDetector.analyzeArrow(arrowPx, aw, ah)
+        assertNotNull(arrowRes)
+        assertEquals(NavTurnType.STRAIGHT, arrowRes!!.turnSpec.type)
+    }
+
+    @Test
+    fun `detectYahooTopBanner ignores centered blue dialog button`() {
+        val w = 320
+        val h = 180
+        val yahooBlue = 0xFF01388B.toInt()
+        val pixels = IntArray(w * h) { mapBgColor }
+        // Centered blue button ("ドライブ記録を見る") at y=[90..106]
+        fillRect(pixels, w, h, 127, 90, 193, 106, yahooBlue)
+        fillRect(pixels, w, h, 138, 95, 182, 101, pureWhite)
+
+        assertNull(NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h))
+    }
+
+    @Test
+    fun `detectYahooTopBanner scales across ultrawide, standard, square, and portrait aspect ratios`() {
+        val yahooGreen = 0xFF005703.toInt()
+        val dividerGreen = 0xFF66B267.toInt()
+        val cases = listOf(
+            420 to 160,
+            320 to 180,
+            240 to 240,
+            180 to 320,
+        )
+        for ((w, h) in cases) {
+            val pixels = IntArray(w * h) { mapBgColor }
+            val barH = (h * 0.09f).toInt().coerceAtLeast(10)
+            val arrowW = (barH * 1.35f).toInt().coerceAtLeast(10)
+            val arrowH = (barH * 1.45f).toInt().coerceAtLeast(barH + 4)
+
+            fillRect(pixels, w, h, 0, 0, w, barH, yahooGreen)
+            fillRect(pixels, w, h, 0, 0, arrowW, arrowH, yahooGreen)
+            fillRect(pixels, w, h, arrowW - 1, 0, arrowW, barH, dividerGreen)
+            // Straight arrow centered in arrow box
+            val axCenter = (arrowW - 1) / 2
+            fillRect(pixels, w, h, axCenter - 1, (arrowH * 0.25f).toInt(), axCenter + 2, (arrowH * 0.80f).toInt(), pureWhite)
+            fillRect(pixels, w, h, axCenter - 4, (arrowH * 0.20f).toInt(), axCenter + 5, (arrowH * 0.35f).toInt(), pureWhite)
+            // Text block inside main bar (~22% width, matching real glyph density)
+            val textLeft = arrowW + 6
+            val textRight = (textLeft + (w * 0.22f).toInt()).coerceAtMost(w - 6)
+            fillRect(pixels, w, h, textLeft, (barH * 0.30f).toInt(), textRight, (barH * 0.70f).toInt(), pureWhite)
+
+            val detected = NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h)
+            assertNotNull("Expected detection for ${w}x${h}", detected)
+            detected!!
+            assertEquals("Theme mismatch for ${w}x${h}", YahooBannerTheme.HIGHWAY_GREEN, detected.theme)
+            val expectedArrowRight = arrowW.toFloat() / w.toFloat()
+            assertTrue(
+                "Expected arrowRect.right near $expectedArrowRight for ${w}x${h}, got ${detected.arrowRect.right}",
+                kotlin.math.abs(detected.arrowRect.right - expectedArrowRight) <= 0.03f,
+            )
+            assertTrue("Expected textRect.left > arrowRect.right for ${w}x${h}", detected.textRect.left > detected.arrowRect.right)
+        }
+    }
+
+    @Test
+    fun `detectYahooTopBanner does not swallow distance digits when water touches arrow box`() {
+        val w = 320
+        val h = 180
+        val yahooBlue = 0xFF01388B.toInt()
+        val pixels = IntArray(w * h) { mapBgColor }
+        // Top bar height 16px, arrow box height 23px (square ~25px wide)
+        fillRect(pixels, w, h, 0, 0, w, 16, yahooBlue)
+        fillRect(pixels, w, h, 0, 0, 25, 23, yahooBlue)
+        // Dark-blue water touching BOTH below and right of arrow box (up to x=75)
+        fillRect(pixels, w, h, 25, 16, 75, 23, yahooBlue)
+        // White distance digits starting around x=33
+        fillRect(pixels, w, h, 33, 4, 65, 12, pureWhite)
+
+        val detected = NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h)!!
+        assertEquals(YahooBannerTheme.LOCAL_BLUE, detected.theme)
+        // Must stay cleanly left of x=33 (33/320 = 0.103)
+        assertTrue(
+            "Expected arrowRect.right left of digits (0.103), got ${detected.arrowRect.right}",
+            detected.arrowRect.right < 0.095f,
+        )
+    }
+
+    @Test
+    fun `detectYahooTopBanner stops arrowRect bottom before white road line underneath`() {
+        val w = 320
+        val h = 180
+        val yahooBlue = 0xFF01388B.toInt()
+        val pixels = IntArray(w * h) { mapBgColor }
+        fillRect(pixels, w, h, 0, 0, w, 16, yahooBlue)
+        fillRect(pixels, w, h, 0, 0, 24, 23, yahooBlue)
+        // Bright white horizontal road immediately below arrow box
+        fillRect(pixels, w, h, 0, 23, 60, 26, pureWhite)
+        fillRect(pixels, w, h, 32, 4, 90, 12, pureWhite)
+
+        val detected = NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h)!!
+        assertTrue(
+            "Expected arrowRect.bottom <= 23/180 (0.128), got ${detected.arrowRect.bottom}",
+            detected.arrowRect.bottom <= 23f / h,
+        )
+    }
+
+    @Test
+    fun `analyzeArrow strips detached bottom border line and keeps Yahoo large-barb 90-degree turn as TURN`() {
+        val w = 48
+        val h = 48
+        val yahooBlue = 0xFF01388B.toInt()
+
+        // Yahoo-style 90° left turn with large triangular arrowhead reaching y=24 (~50% height) + thin white bottom line
+        val yahooLeft = IntArray(w * h) { yahooBlue }
+        fillRect(yahooLeft, w, h, 30, 15, 36, 38, pureWhite)
+        fillRect(yahooLeft, w, h, 14, 14, 36, 19, pureWhite)
+        fillRect(yahooLeft, w, h, 14, 9, 20, 25, pureWhite)
+        fillRect(yahooLeft, w, h, 10, 12, 16, 22, pureWhite)
+        fillRect(yahooLeft, w, h, 6, 15, 11, 19, pureWhite)
+        // Detached thin horizontal white line near bottom edge
+        fillRect(yahooLeft, w, h, 6, 44, 42, 46, pureWhite)
+
+        val res = NavVisualBannerDetector.analyzeArrow(yahooLeft, w, h)!!
+        assertEquals(NavTurnType.TURN, res.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, res.turnSpec.side)
+
+        // Mirrored right turn
+        val yahooRight = IntArray(w * h) { yahooBlue }
+        fillRect(yahooRight, w, h, 12, 15, 18, 38, pureWhite)
+        fillRect(yahooRight, w, h, 12, 14, 34, 19, pureWhite)
+        fillRect(yahooRight, w, h, 28, 9, 34, 25, pureWhite)
+        fillRect(yahooRight, w, h, 32, 12, 38, 22, pureWhite)
+        fillRect(yahooRight, w, h, 37, 15, 42, 19, pureWhite)
+        fillRect(yahooRight, w, h, 6, 44, 42, 46, pureWhite)
+
+        val resRight = NavVisualBannerDetector.analyzeArrow(yahooRight, w, h)!!
+        assertEquals(NavTurnType.TURN, resRight.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, resRight.turnSpec.side)
+    }
+
+    @Test
+    fun `cleanBannerOcrText strips latin middle dot U+00B7`() {
+        val (d1, r1) = NavVisualBannerDetector.cleanBannerOcrText("720m· 晴海大橋南詰")
+        assertEquals("720m", d1)
+        assertEquals("晴海大橋南詰", r1)
+
+        val (d2, r2) = NavVisualBannerDetector.cleanBannerOcrText("10m·かえつ学園西")
+        assertEquals("10m", d2)
+        assertEquals("かえつ学園西", r2)
+    }
+
+    @Test
+    fun `analyzeArrow classifies Yahoo deep-barb 90-degree turns as TURN not SHARP_TURN`() {
+        val yahooBlue = 0xFF01388B.toInt()
+        val rightRows = listOf(
+            "..........##....",
+            ".........####...",
+            "..........####..",
+            "..........#####.",
+            "..........######",
+            ".......#########",
+            "....############",
+            "..##############",
+            "..##############",
+            ".###############",
+            "#######....#####",
+            "#####.....######",
+            "#####.....######",
+            "#####.....#####.",
+            "#####....####...",
+            "#####....###....",
+            "#####...........",
+            "#####...........",
+            "#####...........",
+            "#####...........",
+            "#####...........",
+            "#####...........",
+            "####............",
+        )
+        val leftRows = listOf(
+            ".......##..........",
+            "......###..........",
+            ".....####..........",
+            "....#####..........",
+            "...######..........",
+            "..##########.......",
+            "###############....",
+            "################...",
+            "#################..",
+            "##################.",
+            ".#######....######.",
+            "..#######.....####.",
+            "...######.....####.",
+            "....#####.....#####",
+            "......###.....#####",
+            ".......##.....#####",
+            "..............#####",
+            "..............#####",
+            "..............#####",
+            "..............#####",
+            "..............#####",
+            "..............#####",
+            "...............###.",
+        )
+
+        fun rasterize(rows: List<String>, pad: Int = 4): Triple<IntArray, Int, Int> {
+            val w = rows[0].length + pad * 2
+            val h = rows.size + pad * 2
+            val px = IntArray(w * h) { yahooBlue }
+            for (y in rows.indices) {
+                for (x in rows[y].indices) {
+                    if (rows[y][x] == '#') px[(y + pad) * w + (x + pad)] = pureWhite
+                }
+            }
+            return Triple(px, w, h)
+        }
+
+        val (rPx, rW, rH) = rasterize(rightRows)
+        val rRes = NavVisualBannerDetector.analyzeArrow(rPx, rW, rH)!!
+        assertEquals(NavTurnType.TURN, rRes.turnSpec.type)
+        assertEquals(NavTurnSide.RIGHT, rRes.turnSpec.side)
+
+        val (lPx, lW, lH) = rasterize(leftRows)
+        val lRes = NavVisualBannerDetector.analyzeArrow(lPx, lW, lH)!!
+        assertEquals(NavTurnType.TURN, lRes.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, lRes.turnSpec.side)
+    }
+
+    @Test
+    fun `cleanBannerOcrText cleans prefix and suffix separately around distance token`() {
+        assertEquals(
+            "1.2km" to "出口 台場IC",
+            NavVisualBannerDetector.cleanBannerOcrText("出口 1.2km。台場IC"),
+        )
+        assertEquals(
+            "10m" to "左折",
+            NavVisualBannerDetector.cleanBannerOcrText("10m,左折"),
+        )
+        assertEquals(
+            "190m" to "海浜公園入口",
+            NavVisualBannerDetector.cleanBannerOcrText("190m.海浜公園入口"),
+        )
+    }
+
+    @Test
+    fun `analyzeArrow classifies Yahoo U-turn and strips detached right-edge artifact on left turn`() {
+        val yahooBlue = 0xFF01388B.toInt()
+        val uTurnRows = listOf(
+            ".......###............",
+            "....#########.........",
+            "...###########........",
+            "..#############.......",
+            ".###############......",
+            ".#####.....#####......",
+            "#####......######.....",
+            "#####.......#####.....",
+            "#####.......#####.....",
+            "#####.####..#####.####",
+            "#####.################",
+            "#####..##############.",
+            "#####...#############.",
+            "#####....###########..",
+            "#####.....#########...",
+            "#####......#######....",
+            "#####......######.....",
+            "#####.......#####.....",
+            "#####........###......",
+            "#####.................",
+            "#####.................",
+            "#####.................",
+            ".###..................",
+        )
+        val leftWithSideNoiseRows = listOf(
+            "......#............#...",
+            "....###............#...",
+            "...####............#...",
+            "..#####............#...",
+            ".#########.........#...",
+            "############.......#...",
+            "#############......#...",
+            "##############.....#...",
+            ".######...#####....#...",
+            "..#####....####....#...",
+            "...####....####....#...",
+            "....###....####....#...",
+            "......#....####....#...",
+            "...........####....#...",
+            "...........####....####",
+            "...........####....####",
+            "...........####....####",
+            "...........####....####",
+            "...................####",
+            "...................####",
+        )
+
+        fun rasterize(rows: List<String>, pad: Int = 0): Triple<IntArray, Int, Int> {
+            val w = rows[0].length + pad * 2
+            val h = rows.size + pad * 2
+            val px = IntArray(w * h) { yahooBlue }
+            for (y in rows.indices) {
+                for (x in rows[y].indices) {
+                    if (rows[y][x] == '#') px[(y + pad) * w + (x + pad)] = pureWhite
+                }
+            }
+            return Triple(px, w, h)
+        }
+
+        val (uPx, uW, uH) = rasterize(uTurnRows, pad = 2)
+        val uRes = NavVisualBannerDetector.analyzeArrow(uPx, uW, uH)!!
+        assertEquals(NavTurnType.U_TURN, uRes.turnSpec.type)
+
+        val (lPx, lW, lH) = rasterize(leftWithSideNoiseRows, pad = 0)
+        val lRes = NavVisualBannerDetector.analyzeArrow(lPx, lW, lH)!!
+        assertEquals(NavTurnType.TURN, lRes.turnSpec.type)
+        assertEquals(NavTurnSide.LEFT, lRes.turnSpec.side)
+    }
+
+    @Test
+    fun `detectYahooTopBanner stops arrow box before white map road and skips green banner exit badge`() {
+        val w = 320
+        val h = 180
+        val yahooBlue = 0xFF01388B.toInt()
+        val yahooGreen = 0xFF005703.toInt()
+        val exitBadgeBlue = 0xFF1670DE.toInt()
+
+        // 1. Protruding arrow box adjacent to bright white map road on the right
+        val bluePixels = IntArray(w * h) { mapBgColor }
+        fillRect(bluePixels, w, h, 0, 0, w, 16, yahooBlue)
+        fillRect(bluePixels, w, h, 0, 0, 22, 24, yahooBlue)
+        // Bright white road immediately to the right of the protruding box
+        fillRect(bluePixels, w, h, 22, 16, 40, 24, pureWhite)
+        fillRect(bluePixels, w, h, 36, 4, 110, 12, pureWhite)
+
+        val detectedBlue = NavVisualBannerDetector.detectYahooTopBanner(bluePixels, w, h)!!
+        assertTrue(
+            "Expected arrowRect.right <= 22/320 (0.06875), got ${detectedBlue.arrowRect.right}",
+            detectedBlue.arrowRect.right <= 22f / w,
+        )
+
+        // 2. Highway green banner with blue [出口] badge before "2.1km・大井IC"
+        val greenPixels = IntArray(w * h) { mapBgColor }
+        fillRect(greenPixels, w, h, 0, 0, w, 18, yahooGreen)
+        fillRect(greenPixels, w, h, 0, 0, 24, 26, yahooGreen)
+        // Blue [出口] pill badge at x=28..42
+        fillRect(greenPixels, w, h, 28, 3, 42, 15, exitBadgeBlue)
+        fillRect(greenPixels, w, h, 31, 6, 39, 12, pureWhite)
+        // Distance & road text to the right of badge
+        fillRect(greenPixels, w, h, 48, 4, 120, 14, pureWhite)
+
+        val detectedGreen = NavVisualBannerDetector.detectYahooTopBanner(greenPixels, w, h)!!
+        assertEquals(YahooBannerTheme.HIGHWAY_GREEN, detectedGreen.theme)
+        assertTrue(
+            "Expected textRect.left >= 42/320 (0.13125), got ${detectedGreen.textRect.left}",
+            detectedGreen.textRect.left >= 42f / w,
+        )
+    }
+
+    @Test
+    fun `cleanBannerOcrText drops prefix before distance when requested for Yahoo banners`() {
+        assertEquals(
+            "2.1km" to "大井IC",
+            NavVisualBannerDetector.cleanBannerOcrText("間2.1km大井IC", dropPrefixBeforeDistance = true),
+        )
+        assertEquals(
+            "70m" to "有明JCT",
+            NavVisualBannerDetector.cleanBannerOcrText("| 70m·有明JCT", dropPrefixBeforeDistance = true),
+        )
+    }
+
+    @Test
+    fun `prepareBannerTextForOcr tightly crops text and inverts dark banner to black on white`() {
+        val w = 320
+        val h = 24
+        val yahooBlue = 0xFF01388B.toInt()
+        val pixels = IntArray(w * h) { yahooBlue }
+        // White text strokes only in x=10..80, leaving x=81..319 empty dark blue
+        fillRect(pixels, w, h, 10, 6, 30, 18, pureWhite)
+        fillRect(pixels, w, h, 50, 6, 80, 18, pureWhite)
+
+        val prepared = NavVisualBannerDetector.prepareBannerTextForOcr(pixels, w, h)
+        assertNotNull(prepared)
+        prepared!!
+        assertTrue("Expected trailing empty blue bar stripped (< 130), got ${prepared.width}", prepared.width < 130)
+        // Outer quiet-zone corner is pure white
+        assertEquals(0xFFFFFFFF.toInt(), prepared.pixels[0])
+        // Gap between the two text blocks (around center of prepared image) is converted to pure white
+        val midY = prepared.height / 2
+        val gapX = prepared.width / 2
+        assertEquals(0xFFFFFFFF.toInt(), prepared.pixels[midY * prepared.width + gapX])
+        // At least one text stroke pixel is pure black
+        assertTrue(prepared.pixels.any { it == 0xFF000000.toInt() })
+
+        // Empty dark-green banner returns null
+        val yahooGreen = 0xFF005703.toInt()
+        val emptyGreen = IntArray(w * h) { yahooGreen }
+        assertNull(NavVisualBannerDetector.prepareBannerTextForOcr(emptyGreen, w, h))
+    }
 }

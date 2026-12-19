@@ -27,6 +27,8 @@ object CarGpsPolicy {
     const val DEFAULT_STALE_TIMEOUT_SEC = 5
     const val MAX_STALE_TIMEOUT_SEC = 3_600
     const val DEFAULT_STALE_TIMEOUT_MS = DEFAULT_STALE_TIMEOUT_SEC * 1_000L
+    const val AUX_SENSOR_FRESH_MS = 2_000L
+    const val MAX_EVENT_TIMESTAMP_SKEW_NANOS = 2_000_000_000L
     const val SENSOR_RATE_FASTEST = 0
     const val SENSOR_RATE_FAST = 1
     const val SENSOR_RATE_NORMAL = 3
@@ -38,8 +40,9 @@ object CarGpsPolicy {
     private const val LOC_FLAG_SPEED = 0x10
     private const val LOC_FLAG_BEARING = 0x20
 
-    // Android Auto 18.1 CarSensorManagerImpl.registerListener rejects SENSOR_RATE_UI (2).
-    val PREFERRED_CAR_SENSOR_RATES = listOf(SENSOR_RATE_NORMAL, SENSOR_RATE_FAST)
+    // Android Auto 18.1 CarSensorManagerImpl.registerListener accepts 0 (FASTEST), 1 (FAST), 3 (NORMAL)
+    // and rejects SENSOR_RATE_UI (2). Prefer FASTEST so head units deliver minimum-latency updates.
+    val PREFERRED_CAR_SENSOR_RATES = listOf(SENSOR_RATE_FASTEST, SENSOR_RATE_FAST, SENSOR_RATE_NORMAL)
 
     fun staleTimeoutSecondsToMs(seconds: Int): Long {
         if (seconds <= 0) return 0L
@@ -79,13 +82,36 @@ object CarGpsPolicy {
         hasLocationSpeed: Boolean,
         carSpeedMps: Float?,
     ): Float? {
-        if (hasLocationSpeed && locationSpeed != null && locationSpeed.isFinite() && locationSpeed >= 0f) {
-            return locationSpeed
-        }
         if (carSpeedMps != null && carSpeedMps.isFinite() && carSpeedMps >= 0f) {
             return carSpeedMps
         }
+        if (hasLocationSpeed && locationSpeed != null && locationSpeed.isFinite() && locationSpeed >= 0f) {
+            return locationSpeed
+        }
         return null
+    }
+
+    fun resolveEventElapsedNanos(
+        eventTimestampNanos: Long,
+        nowElapsedNanos: Long,
+        maxPastSkewNanos: Long = MAX_EVENT_TIMESTAMP_SKEW_NANOS,
+    ): Long {
+        if (eventTimestampNanos > 0L) {
+            val ageNanos = nowElapsedNanos - eventTimestampNanos
+            if (ageNanos in 0L..maxPastSkewNanos) {
+                return eventTimestampNanos
+            }
+        }
+        return nowElapsedNanos
+    }
+
+    fun resolveWallTimeMs(
+        nowMs: Long,
+        nowElapsedNanos: Long,
+        resolvedElapsedNanos: Long,
+    ): Long {
+        val lagMs = (nowElapsedNanos - resolvedElapsedNanos).coerceAtLeast(0L) / 1_000_000L
+        return nowMs - lagMs
     }
 
     fun mpsToKmh(mps: Float): Float = mps * 3.6f

@@ -5,6 +5,7 @@
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryBase"
         app:title="@string/pref_category_base_title"
+        app:icon="@drawable/ic_cat_base_24"
         app:iconSpaceReserved="false">
 
         <rikka.material.preference.MaterialSwitchPreference
@@ -54,6 +55,7 @@
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryMediaBar"
         app:title="@string/pref_category_media_bar_title"
+        app:icon="@drawable/ic_cat_media_24"
         app:iconSpaceReserved="false">
 
         <rikka.material.preference.MaterialSwitchPreference
@@ -72,6 +74,13 @@
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="MediaBarRestorePlaybackModes"
+            app:title="@string/pref_media_bar_restore_playback_modes_title"
+            app:summary="@string/pref_media_bar_restore_playback_modes_summary"
+            app:iconSpaceReserved="false"/>
+
         <Preference
             app:key="MediaBarNotificationAccess"
             app:title="@string/pref_media_bar_notification_access_title"
@@ -82,6 +91,7 @@
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryCarGps"
         app:title="@string/pref_category_car_gps_title"
+        app:icon="@drawable/ic_cat_gps_24"
         app:iconSpaceReserved="false">
 
         <rikka.material.preference.MaterialSwitchPreference
@@ -129,6 +139,7 @@
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryCarNav"
         app:title="@string/pref_category_car_nav_title"
+        app:icon="@drawable/ic_cat_nav_24"
         app:iconSpaceReserved="false">
 
         <rikka.material.preference.MaterialSwitchPreference
@@ -136,6 +147,15 @@
             app:key="CarNavClusterEnabled"
             app:title="@string/pref_car_nav_cluster_enabled_title"
             app:summary="@string/pref_car_nav_cluster_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="CarNavProtocolMode"
+            app:defaultValue="auto"
+            app:title="@string/pref_car_nav_protocol_mode_title"
+            app:entries="@array/car_nav_protocol_mode_keys"
+            app:entryValues="@array/car_nav_protocol_mode_values"
+            app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
         <rikka.material.preference.MaterialSwitchPreference
@@ -201,6 +221,7 @@
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryDisplay"
         app:title="@string/pref_category_display_title"
+        app:icon="@drawable/ic_cat_display_24"
         app:iconSpaceReserved="false">
 
         <EditTextPreference
@@ -259,6 +280,7 @@
         app:key="CategoryShell"
         app:title="@string/pref_category_shell_title"
         app:summary="@string/pref_category_shell_summary"
+        app:icon="@drawable/ic_cat_shell_24"
         app:iconSpaceReserved="false">
 
         <EditTextPreference
@@ -290,6 +312,7 @@
         app:key="CategoryAndroidAuto"
         app:title="@string/pref_category_android_auto_title"
         app:summary="@string/pref_category_android_auto_summary"
+        app:icon="@drawable/ic_cat_advanced_24"
         app:iconSpaceReserved="false">
 
         <rikka.material.preference.MaterialSwitchPreference
@@ -338,6 +361,7 @@
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryAbout"
         app:title="@string/pref_category_about_title"
+        app:icon="@drawable/ic_cat_about_24"
         app:iconSpaceReserved="false">
 
         <Preference
@@ -355,6 +379,7 @@
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryCredit"
         app:title="@string/pref_category_credit_title"
+        app:icon="@drawable/ic_cat_credit_24"
         app:iconSpaceReserved="false">
 
         <Preference

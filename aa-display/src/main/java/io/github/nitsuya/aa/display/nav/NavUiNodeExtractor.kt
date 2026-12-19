@@ -12,6 +12,16 @@ data class UiTextNode(
 
 object NavUiNodeExtractor {
 
+    private val IGNORED_VIEW_IDS = setOf(
+        "zoom_text",
+        "controller_vics",
+        "navigation_highway_view_skewer",
+        "present_location_icon",
+    )
+    private val PURE_NUMBER_REGEX = Regex("""^\d+(?:\.\d+)?$""")
+    private val PURE_UNIT_REGEX = Regex("""^(?:km|m|キロメートル|キロ|メートル)$""", RegexOption.IGNORE_CASE)
+    private val PUNCT_ONLY_REGEX = Regex("""^[・.,、。:：\-+＋|｜/\s]+$""")
+
     fun shortViewId(rawViewId: String?): String? {
         val raw = rawViewId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val idIdx = raw.indexOf(":id/")
@@ -50,7 +60,33 @@ object NavUiNodeExtractor {
         if (cleaned.isEmpty()) return null
 
         val bannerThresholdY = if (displayHeight > 0) (displayHeight * 0.45f).toInt() else Int.MAX_VALUE
-        val bannerNodes = cleaned.filter { it.first.top <= bannerThresholdY }.ifEmpty { cleaned }
+        val guidanceCandidates = cleaned.filter { (_, shortId, _) -> shortId !in IGNORED_VIEW_IDS }
+        val bannerNodes = guidanceCandidates.filter { it.first.top <= bannerThresholdY }.ifEmpty { guidanceCandidates }
+
+        fun findCombinedSplitDist(list: List<Triple<UiTextNode, String?, String>>): String? {
+            for ((numNode, _, _) in list) {
+                val rawNum = numNode.text?.trim() ?: numNode.contentDescription?.trim() ?: continue
+                val normNum = NavNotificationParser.normalizeDigitsAndSpaces(rawNum)
+                if (!PURE_NUMBER_REGEX.matches(normNum)) continue
+                for ((unitNode, _, _) in list) {
+                    if (unitNode === numNode) continue
+                    val rawUnit = unitNode.text?.trim() ?: unitNode.contentDescription?.trim() ?: continue
+                    val normUnit = NavNotificationParser.normalizeDigitsAndSpaces(rawUnit)
+                    if (!PURE_UNIT_REGEX.matches(normUnit)) continue
+                    val nodeMaxH = maxOf(numNode.bottom - numNode.top, unitNode.bottom - unitNode.top).coerceAtLeast(1)
+                    val maxDeltaY = if (displayHeight > 0) {
+                        maxOf((displayHeight * 0.12f).toInt(), nodeMaxH * 2)
+                    } else {
+                        nodeMaxH * 2
+                    }.coerceAtLeast(1)
+                    if (kotlin.math.abs(unitNode.top - numNode.top) <= maxDeltaY) {
+                        val combined = "$normNum$normUnit"
+                        if (NavNotificationParser.parseDistance(combined) != null) return combined
+                    }
+                }
+            }
+            return null
+        }
 
         fun findFirstDist(list: List<Triple<UiTextNode, String?, String>>): String? {
             for ((node, _, _) in list) {
@@ -82,18 +118,25 @@ object NavUiNodeExtractor {
             return null
         }
 
-        val distText = findFirstDist(bannerNodes) ?: findFirstDist(cleaned)
-        val turnText = findFirstTurn(bannerNodes) ?: findFirstTurn(cleaned)
-        val timeText = findFirstTime(cleaned)
+        val distText = findCombinedSplitDist(bannerNodes)
+            ?: findFirstDist(bannerNodes)
+            ?: findCombinedSplitDist(guidanceCandidates)
+            ?: findFirstDist(guidanceCandidates)
+        val turnText = findFirstTurn(bannerNodes) ?: findFirstTurn(guidanceCandidates)
+        val timeText = findFirstTime(guidanceCandidates)
 
-        val roadText = (bannerNodes + cleaned)
+        val roadText = (bannerNodes + guidanceCandidates)
             .map { it.third }
             .firstOrNull { candidate ->
                 val c = candidate.trim()
+                val norm = NavNotificationParser.normalizeDigitsAndSpaces(c)
                 c.length in 2..48 &&
                     c != distText &&
                     c != turnText &&
                     c != timeText &&
+                    !PURE_NUMBER_REGEX.matches(norm) &&
+                    !PURE_UNIT_REGEX.matches(norm) &&
+                    !PUNCT_ONLY_REGEX.matches(norm) &&
                     NavNotificationParser.parseDistance(c) == null &&
                     NavNotificationParser.parseRemainingTimeSeconds(c) <= 0
             }
@@ -106,7 +149,7 @@ object NavUiNodeExtractor {
         }
 
         val bigText = cleaned
-            .take(12)
+            .take(24)
             .joinToString("\n") { (_, shortId, textOrDesc) ->
                 "${shortId ?: "node"}: $textOrDesc"
             }

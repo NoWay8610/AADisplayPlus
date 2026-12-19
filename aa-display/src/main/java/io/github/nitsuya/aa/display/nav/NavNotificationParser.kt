@@ -12,6 +12,9 @@ object NavNotificationParser {
     private val TIME_HM_EN = Regex("""(\d+)\s*(?:hr|hrs|hour|hours)\s*(?:(\d+)\s*(?:min|mins|m))?""", RegexOption.IGNORE_CASE)
     private val TIME_M_EN = Regex("""(\d+)\s*(?:min|mins|minute|minutes)(?![a-zA-Z])""", RegexOption.IGNORE_CASE)
     private val SONOSAKI_ARTIFACT_REGEX = Regex("""(?:その先|そのさき)(?:\s*[A-Za-z0-9|｜↑↓←→↗↖↘↙・\-ぁ-んァ-ヶ])?(?=\s|$)""")
+    private val BARE_TURN_LABEL_REGEX = Regex(
+        """^(?:左折|右折|直進|まっすぐ|道なり|Uターン|Ｕターン|斜め左|斜め右|左斜め方向|右斜め方向|左斜め|右斜め|左方向|右方向|左斜め後|右斜め後|斜め左後|斜め右後|急左折|急右折|出口)$"""
+    )
     private val NOISE_ONLY_ROAD_REGEX = Regex("""^[\d.,\s\-+|｜/]+$""")
     private val OCR_LEADING_ZERO_DIST_REGEX = Regex(
         """(?<![A-Za-z0-9])[Oo〇](?=\s*(?:km|キロメートル|キロ|m|メートル)(?![a-zA-Z]))""",
@@ -21,11 +24,20 @@ object NavNotificationParser {
         """(?<=\d)[Oo〇]+(?=\d*\s*(?:km|キロメートル|キロ|m|メートル)(?![a-zA-Z]))""",
         RegexOption.IGNORE_CASE,
     )
+    private val OCR_IC_DUPLICATE_I_REGEX = Regex(
+        """([\u4E00-\u9FFFぁ-んァ-ヶ])[1|｜lI]IC(?=$|\s|[（()）,、。・·]|入口|出口|ランプ|方面)"""
+    )
     private val OCR_IC_MISREAD_I_REGEX = Regex(
-        """([\u4E00-\u9FFFぁ-んァ-ヶ])(?:[|｜l1]|I\s+)C(?=$|\s|[（()）,、・]|入口|出口|ランプ|方面)"""
+        """([\u4E00-\u9FFFぁ-んァ-ヶ])(?:[|｜l1]|I\s+)C(?=$|\s|[（()）,、。・·]|入口|出口|ランプ|方面)"""
     )
     private val OCR_IC_MISSING_I_REGEX = Regex(
-        """([\u4E00-\u9FFFぁ-んァ-ヶ]{2,})C(?=$|\s|[（()）,、・]|入口|出口|ランプ|方面)"""
+        """([\u4E00-\u9FFFぁ-んァ-ヶ]{2,})C(?=$|\s|[（()）,、。・·]|入口|出口|ランプ|方面)"""
+    )
+    private val OCR_JCT_MISREAD_J_REGEX = Regex(
+        """([\u4E00-\u9FFFぁ-んァ-ヶ])[┘┛┚┙」｣』】\]〕]CT(?=$|\s|[（()）,、。・·]|方面|分岐|入口|出口)"""
+    )
+    private val OCR_CJK_COLON_REGEX = Regex(
+        """([\u4E00-\u9FFFぁ-んァ-ヶ])[:：;；]([\u4E00-\u9FFFぁ-んァ-ヶ])"""
     )
 
     private val BUILTIN_TURN_RULES: List<Pair<Regex, NavTurnSpec>> = listOf(
@@ -36,14 +48,14 @@ object NavNotificationParser {
         Regex("""目的地(?!.*(?:検索|設定|入力|履歴|追加|削除))|到着|arrive|destination""", RegexOption.IGNORE_CASE) to
             NavTurnSpec(NavTurnType.DESTINATION, NavTurnSide.UNSPECIFIED),
         // Sharp turn (including diagonal-backward Japanese phrasing)
-        Regex("""斜め左後|左後ろ|左後方|大きく左|鋭角に左|sharp left""", RegexOption.IGNORE_CASE) to
+        Regex("""斜め左後|左斜め後|左後ろ|左後方|大きく左|鋭角に左|sharp left""", RegexOption.IGNORE_CASE) to
             NavTurnSpec(NavTurnType.SHARP_TURN, NavTurnSide.LEFT),
-        Regex("""斜め右後|右後ろ|右後方|大きく右|鋭角に右|sharp right""", RegexOption.IGNORE_CASE) to
+        Regex("""斜め右後|右斜め後|右後ろ|右後方|大きく右|鋭角に右|sharp right""", RegexOption.IGNORE_CASE) to
             NavTurnSpec(NavTurnType.SHARP_TURN, NavTurnSide.RIGHT),
         // Slight turn
-        Regex("""斜め左|やや左|道なりに左|keep left|slight left|bear left""", RegexOption.IGNORE_CASE) to
+        Regex("""斜め左|左斜め|やや左|道なりに左|keep left|slight left|bear left""", RegexOption.IGNORE_CASE) to
             NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.LEFT),
-        Regex("""斜め右|やや右|道なりに右|keep right|slight right|bear right""", RegexOption.IGNORE_CASE) to
+        Regex("""斜め右|右斜め|やや右|道なりに右|keep right|slight right|bear right""", RegexOption.IGNORE_CASE) to
             NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
         // Fork / Branch
         Regex("""左.*(?:分岐|JCT|ジャンクション)|(?:分岐|JCT|ジャンクション).*左|fork left""", RegexOption.IGNORE_CASE) to
@@ -97,8 +109,13 @@ object NavNotificationParser {
     fun normalizeOcrArtifacts(raw: String): String {
         var text = OCR_LEADING_ZERO_DIST_REGEX.replace(raw, "0")
         text = OCR_TRAILING_ZERO_DIST_REGEX.replace(text) { "0".repeat(it.value.length) }
+        text = OCR_IC_DUPLICATE_I_REGEX.replace(text, "$1IC")
         text = OCR_IC_MISREAD_I_REGEX.replace(text, "$1IC")
         text = OCR_IC_MISSING_I_REGEX.replace(text, "$1IC")
+        text = OCR_JCT_MISREAD_J_REGEX.replace(text, "$1JCT")
+        while (OCR_CJK_COLON_REGEX.containsMatchIn(text)) {
+            text = OCR_CJK_COLON_REGEX.replace(text, "$1$2")
+        }
         return text
     }
 
@@ -166,7 +183,7 @@ object NavNotificationParser {
 
     fun parseTurnFromText(raw: String?, extraRules: List<NavKeywordRule> = emptyList()): NavTurnSpec? {
         if (raw.isNullOrBlank()) return null
-        val text = normalizeDigitsAndSpaces(raw)
+        val text = normalizeOcrArtifacts(normalizeDigitsAndSpaces(raw))
         for (rule in extraRules) {
             if (rule.keyword.isNotBlank() && text.contains(rule.keyword, ignoreCase = true)) {
                 return NavTurnSpec(rule.type, rule.side)
@@ -270,7 +287,16 @@ object NavNotificationParser {
         }
         val currentTurn = turnSpec
         val visualHint = snapshot.visualTurnHint
-        if (currentTurn != null &&
+        if (snapshot.captureSource == NavCaptureSource.VISUAL &&
+            currentTurn != null &&
+            visualHint != null &&
+            currentTurn.side == NavTurnSide.UNSPECIFIED &&
+            currentTurn.type in setOf(NavTurnType.FORK, NavTurnType.ON_RAMP, NavTurnType.OFF_RAMP) &&
+            visualHint.type == NavTurnType.STRAIGHT
+        ) {
+            turnSpec = visualHint
+            matchedBy = "visualArrow"
+        } else if (currentTurn != null &&
             currentTurn.side == NavTurnSide.UNSPECIFIED &&
             visualHint != null &&
             visualHint.side != NavTurnSide.UNSPECIFIED &&
@@ -317,7 +343,14 @@ object NavNotificationParser {
         }
 
         val roadOrder = profile?.roadFields?.takeIf { it.isNotEmpty() } ?: NavProfile.DEFAULT_ROAD_FIELD_ORDER
-        val roadName = extractRoadName(snapshot, roadOrder)
+        val roadName = extractRoadName(
+            snapshot = snapshot,
+            roadOrder = roadOrder,
+            skipBigTextDump = snapshot.captureSource == NavCaptureSource.ACCESSIBILITY ||
+                (snapshot.captureSource == NavCaptureSource.VISUAL &&
+                    snapshot.packageName == NavVisualBannerDetector.PKG_YAHOO_CARNAVI &&
+                    !snapshot.title.isNullOrBlank()),
+        )
 
         val resolvedTurn = turnSpec ?: NavTurnSpec(NavTurnType.UNKNOWN, NavTurnSide.UNSPECIFIED)
         if (matchedBy.isEmpty()) matchedBy = "distanceOnly"
@@ -336,14 +369,20 @@ object NavNotificationParser {
         )
     }
 
-    private fun extractRoadName(snapshot: NavNotificationSnapshot, roadOrder: List<String>): String {
+    private fun extractRoadName(
+        snapshot: NavNotificationSnapshot,
+        roadOrder: List<String>,
+        skipBigTextDump: Boolean = false,
+    ): String {
         val tried = LinkedHashSet<String>()
         val candidates = mutableListOf<String>()
         for (field in roadOrder) {
+            if (skipBigTextDump && field == "bigText") continue
             tried.add(field)
             snapshot.fieldValue(field)?.let { candidates.add(it) }
         }
         for ((field, value) in snapshot.allFieldValues()) {
+            if (skipBigTextDump && field == "bigText") continue
             if (tried.add(field)) candidates.add(value)
         }
         for (raw in candidates) {
@@ -363,11 +402,18 @@ object NavNotificationParser {
         text = TIME_HM_EN.replace(text, " ")
         text = TIME_M_EN.replace(text, " ")
         text = SONOSAKI_ARTIFACT_REGEX.replace(text, " ")
-        text = text.replace(Regex("""[・|｜/]+"""), " ")
+        text = text.replace(Regex("""[・·•･|｜/]+"""), " ")
         text = text.replace(Regex("""\s+"""), " ").trim()
         // Strip leading connector particles left over from "300m先 左折 ..."
         text = text.replace(Regex("""^(?:先|の|で|を|へ)\s*"""), "").trim()
-        if (text.isBlank() || NOISE_ONLY_ROAD_REGEX.matches(text) || (text.length == 1 && text[0].code < 0x80)) {
+        text = text.replace(Regex("""^[、,，.。・·•･:：;；\-]+|[、,，。・·•･:：;；\-]+$"""), "").trim()
+        text = text.replace(Regex("""^出口(?:[\s、,，.。・·•･]+)(?=\S)"""), "").trim()
+        text = text.replace(Regex("""^[、,，.。・·•･:：;；\-]+|[、,，。・·•･:：;；\-]+$"""), "").trim()
+        if (text.isBlank() ||
+            NOISE_ONLY_ROAD_REGEX.matches(text) ||
+            BARE_TURN_LABEL_REGEX.matches(text) ||
+            (text.length == 1 && text[0].code < 0x80)
+        ) {
             return ""
         }
         return text.take(64)

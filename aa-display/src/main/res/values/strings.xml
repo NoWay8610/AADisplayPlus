@@ -97,6 +97,8 @@
     <string name="pref_media_bar_enabled_title">Show Media Control Bar</string>
     <string name="pref_media_bar_enabled_summary">Dock a media player bar next to the mirrored screen</string>
     <string name="pref_media_bar_position_title">Media Bar Position</string>
+    <string name="pref_media_bar_restore_playback_modes_title">Restore Shuffle &amp; Repeat on Reconnect</string>
+    <string name="pref_media_bar_restore_playback_modes_summary">Save each player\'s shuffle and repeat states and restore them automatically on reconnect</string>
     <string name="pref_media_bar_notification_access_title">Notification Access Permission</string>
     <string name="pref_media_bar_notification_access_granted">Granted (ready to read media sessions)</string>
     <string name="pref_media_bar_notification_access_denied">Not granted (tap to open Notification Access settings)</string>
@@ -118,6 +120,7 @@
     <string name="pref_category_car_nav_title">Car Cluster Navigation</string>
     <string name="pref_car_nav_cluster_enabled_title">Relay Navigation to Car Cluster</string>
     <string name="pref_car_nav_cluster_enabled_summary">Parse navigation notifications and send turn/distance info to Android Auto instrument cluster (requires Notification Access)</string>
+    <string name="pref_car_nav_protocol_mode_title">Cluster Protocol Mode</string>
     <string name="pref_car_nav_capture_enabled_title">Capture &amp; Auto-Analyze Notifications</string>
     <string name="pref_car_nav_capture_enabled_summary">Record navigation notification structures for per-app profile generation</string>
     <string name="pref_car_nav_debug_enabled_title">Show Navigation Cluster Debug Line</string>
