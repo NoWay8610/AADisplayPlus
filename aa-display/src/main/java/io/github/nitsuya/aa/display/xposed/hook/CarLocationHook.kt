@@ -7,10 +7,12 @@ import io.github.nitsuya.aa.display.util.CarGpsPolicy
 import io.github.nitsuya.aa.display.util.CarLocationHookPolicy
 import io.github.nitsuya.aa.display.util.LocationResultFactory
 import io.github.nitsuya.aa.display.util.LocationResultFactoryKind
+import io.github.nitsuya.aa.display.util.ResolvedLocationTimestamps
 import io.github.nitsuya.aa.display.xposed.XposedRuntimeContext
 import io.github.nitsuya.aa.display.xposed.log
 import java.lang.reflect.Method
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicLong
 
 object CarLocationHook {
     private const val TAG = "AAD_CarLocationHook"
@@ -34,6 +36,8 @@ object CarLocationHook {
     private var resultFactory: LocationResultFactory? = null
     private val providerManagers = ConcurrentHashMap<String, Any>()
     private val isInjecting = ThreadLocal.withInitial { false }
+    private val lastInjectedElapsedNanos = AtomicLong(0L)
+    private val injectLock = Any()
 
     fun init(ctx: XposedRuntimeContext) {
         runCatching {
@@ -89,8 +93,9 @@ object CarLocationHook {
                     return@hookBefore
                 }
 
-                val replacement = buildLocationResult(name, state.location) ?: return@hookBefore
-                param.args[0] = replacement
+                // Drop native GNSS / Fused updates while car GPS is active so downstream FLP/nav engines
+                // do not receive duplicated stale coordinates with advancing timestamps (which causes severe lag).
+                param.returnEarly(null)
             }
 
             available = true
@@ -109,15 +114,27 @@ object CarLocationHook {
         if (!CarLocationHookPolicy.isValidCoordinates(source.latitude, source.longitude)) return false
 
         val copy = Location(source).apply { isMock = false }
-        activeState = ActiveCarLocation(copy, SystemClock.elapsedRealtime(), staleTimeoutMs)
+        val nowElapsedMs = SystemClock.elapsedRealtime()
+        activeState = ActiveCarLocation(copy, nowElapsedMs, staleTimeoutMs)
         if (providerManagers.isEmpty()) return false
+
+        val timestamps = synchronized(injectLock) {
+            val resolved = CarLocationHookPolicy.resolveInjectedTimestamps(
+                sourceElapsedNanos = copy.elapsedRealtimeNanos,
+                nowMs = System.currentTimeMillis(),
+                nowElapsedNanos = SystemClock.elapsedRealtimeNanos(),
+                lastInjectedElapsedNanos = lastInjectedElapsedNanos.get(),
+            )
+            lastInjectedElapsedNanos.set(resolved.elapsedRealtimeNanos)
+            resolved
+        }
 
         var injectedAny = false
         val token = Binder.clearCallingIdentity()
         try {
             isInjecting.set(true)
             for ((providerName, manager) in providerManagers) {
-                val result = buildLocationResult(providerName, copy) ?: continue
+                val result = buildLocationResult(providerName, copy, timestamps) ?: continue
                 runCatching {
                     onReportLocationMethod?.invoke(manager, result)
                     injectedAny = true
@@ -134,29 +151,65 @@ object CarLocationHook {
 
     fun clearCarLocation() {
         activeState = null
+        synchronized(injectLock) {
+            lastInjectedElapsedNanos.set(0L)
+        }
     }
 
     private fun resolveProviderName(manager: Any): String? {
         return runCatching { getNameMethod?.invoke(manager) as? String }.getOrNull()
     }
 
-    private fun buildSystemLocation(providerName: String, source: Location): Location {
+    private fun buildSystemLocation(
+        providerName: String,
+        source: Location,
+        timestamps: ResolvedLocationTimestamps,
+    ): Location {
         return Location(providerName).apply {
             latitude = source.latitude
             longitude = source.longitude
-            if (source.hasAltitude()) altitude = source.altitude
-            accuracy = if (source.hasAccuracy() && source.accuracy > 0f) source.accuracy else 5.0f
-            if (source.hasBearing()) bearing = source.bearing
-            if (source.hasSpeed()) speed = source.speed
-            time = System.currentTimeMillis()
-            elapsedRealtimeNanos = SystemClock.elapsedRealtimeNanos()
+            accuracy = if (source.hasAccuracy() && source.accuracy > 0f) {
+                source.accuracy
+            } else {
+                CarLocationHookPolicy.DEFAULT_HORIZONTAL_ACCURACY_METERS
+            }
+            if (source.hasAltitude()) {
+                altitude = source.altitude
+                verticalAccuracyMeters = if (source.hasVerticalAccuracy() && source.verticalAccuracyMeters > 0f) {
+                    source.verticalAccuracyMeters
+                } else {
+                    CarLocationHookPolicy.DEFAULT_VERTICAL_ACCURACY_METERS
+                }
+            }
+            if (source.hasBearing()) {
+                bearing = source.bearing
+                bearingAccuracyDegrees = if (source.hasBearingAccuracy() && source.bearingAccuracyDegrees > 0f) {
+                    source.bearingAccuracyDegrees
+                } else {
+                    CarLocationHookPolicy.DEFAULT_BEARING_ACCURACY_DEGREES
+                }
+            }
+            if (source.hasSpeed()) {
+                speed = source.speed
+                speedAccuracyMetersPerSecond = if (source.hasSpeedAccuracy() && source.speedAccuracyMetersPerSecond > 0f) {
+                    source.speedAccuracyMetersPerSecond
+                } else {
+                    CarLocationHookPolicy.DEFAULT_SPEED_ACCURACY_MPS
+                }
+            }
+            time = timestamps.timeMs
+            elapsedRealtimeNanos = timestamps.elapsedRealtimeNanos
             isMock = false
         }
     }
 
-    private fun buildLocationResult(providerName: String, source: Location): Any? {
+    private fun buildLocationResult(
+        providerName: String,
+        source: Location,
+        timestamps: ResolvedLocationTimestamps,
+    ): Any? {
         val factory = resultFactory ?: return null
-        val loc = buildSystemLocation(providerName, source)
+        val loc = buildSystemLocation(providerName, source, timestamps)
         val arg: Any = when (factory.kind) {
             LocationResultFactoryKind.ARRAY -> arrayOf(loc)
             LocationResultFactoryKind.LIST -> listOf(loc)

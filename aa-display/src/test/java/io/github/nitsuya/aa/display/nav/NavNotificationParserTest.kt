@@ -501,4 +501,347 @@ class NavNotificationParserTest {
             assertEquals(0, matched.second)
         }
     }
+
+    @Test
+    fun parsesYahooCarNaviDiagonalPhrasingAndVisualTopBannerCases() {
+        assertEquals(
+            NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
+            NavNotificationParser.parseTurnFromText("右斜め方向"),
+        )
+        assertEquals(
+            NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.LEFT),
+            NavNotificationParser.parseTurnFromText("左斜め方向"),
+        )
+        assertEquals(
+            NavTurnSpec(NavTurnType.SHARP_TURN, NavTurnSide.RIGHT),
+            NavNotificationParser.parseTurnFromText("右斜め後方"),
+        )
+        assertEquals(
+            NavTurnSpec(NavTurnType.SHARP_TURN, NavTurnSide.LEFT),
+            NavNotificationParser.parseTurnFromText("左斜め後方"),
+        )
+
+        // Highway green banner: straight arrow toward Hamazakibashi JCT
+        val jctSnap = NavNotificationSnapshot(
+            packageName = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+            appVersionCode = 485L,
+            appVersionName = "6.51.0",
+            notificationKey = "vis:${NavVisualBannerDetector.PKG_YAHOO_CARNAVI}",
+            title = "2.5km",
+            text = "浜崎橋JCT",
+            subText = null,
+            bigText = "2.5km・浜崎橋JCT",
+            isOngoing = true,
+            iconHash = "2020202020202020",
+            hasIcon = true,
+            postedAtMs = 1_000L,
+            visualTurnHint = NavTurnSpec(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED),
+            captureSource = NavCaptureSource.VISUAL,
+        )
+        val jctParsed = NavNotificationParser.parse(jctSnap, null)!!
+        assertEquals(NavTurnType.STRAIGHT, jctParsed.turnType)
+        assertEquals(NavTurnSide.UNSPECIFIED, jctParsed.turnSide)
+        assertEquals(2500, jctParsed.distanceMeters)
+        assertEquals("浜崎橋JCT", jctParsed.roadName)
+
+        // Local blue banner: "100m・左折" must not set roadName to bare "左折"
+        val localSnap = NavNotificationSnapshot(
+            packageName = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+            appVersionCode = 485L,
+            appVersionName = "6.51.0",
+            notificationKey = "vis:${NavVisualBannerDetector.PKG_YAHOO_CARNAVI}",
+            title = "100m",
+            text = "左折",
+            subText = null,
+            bigText = "100m・左折",
+            isOngoing = true,
+            iconHash = "0000000000028002",
+            hasIcon = true,
+            postedAtMs = 2_000L,
+            visualTurnHint = NavTurnSpec(NavTurnType.TURN, NavTurnSide.LEFT),
+            captureSource = NavCaptureSource.VISUAL,
+        )
+        val localParsed = NavNotificationParser.parse(localSnap, null)!!
+        assertEquals(NavTurnType.TURN, localParsed.turnType)
+        assertEquals(NavTurnSide.LEFT, localParsed.turnSide)
+        assertEquals(100, localParsed.distanceMeters)
+        assertEquals("", localParsed.roadName)
+
+        // Accessibility snapshot must not leak bigText debug node dump into roadName
+        val accSnap = NavNotificationSnapshot(
+            packageName = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+            appVersionCode = 485L,
+            appVersionName = "6.51.0",
+            notificationKey = "vd:${NavVisualBannerDetector.PKG_YAHOO_CARNAVI}",
+            title = "410m 右斜め方向",
+            text = null,
+            subText = null,
+            bigText = "node: 410\nnode: 右斜め方向\nnode: m\ncross_name: 5.6km\ncontroller_vics: 20:00",
+            isOngoing = true,
+            iconHash = null,
+            hasIcon = false,
+            postedAtMs = 3_000L,
+            captureSource = NavCaptureSource.ACCESSIBILITY,
+        )
+        val accParsed = NavNotificationParser.parse(accSnap, null)!!
+        assertEquals(NavTurnType.SLIGHT_TURN, accParsed.turnType)
+        assertEquals(NavTurnSide.RIGHT, accParsed.turnSide)
+        assertEquals(410, accParsed.distanceMeters)
+        assertEquals("", accParsed.roadName)
+    }
+
+    @Test
+    fun stripsLatinMiddleDotAndResolvesYahooVerifiedIconHashes() {
+        val bareLeft = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "·左折",
+                text = null,
+                bigText = "·左折",
+            ),
+            profile = null,
+        )!!
+        assertEquals(NavTurnType.TURN, bareLeft.turnType)
+        assertEquals(NavTurnSide.LEFT, bareLeft.turnSide)
+        assertEquals("", bareLeft.roadName)
+
+        val harumi = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "720m",
+                text = "· 晴海大橋南詰",
+                bigText = "720m· 晴海大橋南詰",
+            ),
+            profile = null,
+        )!!
+        assertEquals(720, harumi.distanceMeters)
+        assertEquals("晴海大橋南詰", harumi.roadName)
+
+        val yahooMap = mapOf(
+            "1010101010004010" to NavTurnSpec(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED),
+            "1020202020200000" to NavTurnSpec(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED),
+            "0020808080800000" to NavTurnSpec(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED),
+            "0000000808800808" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.LEFT),
+            "0000000008800808" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.LEFT),
+            "0000001008800810" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.LEFT),
+            "0202028204000040" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.RIGHT),
+            "0000000042220840" to NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.LEFT),
+            "0202020410200000" to NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
+            "0000202020120810" to NavTurnSpec(NavTurnType.FORK, NavTurnSide.LEFT),
+        )
+        for ((hash, expected) in yahooMap) {
+            val matched = NavNotificationParser.matchIconHash(hash, yahooMap)
+            assertNotNull("Yahoo hash $hash failed to match unambiguously", matched)
+            assertEquals(expected, matched!!.first)
+            assertEquals(0, matched.second)
+        }
+    }
+
+    @Test
+    fun fixesYahooCommaLeftExitPrefixDuplicateIcAndRightTurnEntry() {
+        // 1. "10m,左折" fallback to bigText must not leak ",左折" as roadName
+        val commaLeft = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "10m",
+                text = "左折",
+                bigText = "10m,左折",
+            ),
+            profile = null,
+        )!!
+        assertEquals(10, commaLeft.distanceMeters)
+        assertEquals(NavTurnType.TURN, commaLeft.turnType)
+        assertEquals(NavTurnSide.LEFT, commaLeft.turnSide)
+        assertEquals("", commaLeft.roadName)
+
+        // 2. Leading "出口" with OCR punctuation "。" -> roadName "台場IC" and OFF_RAMP preserved
+        val exitDaiba = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "1.2km",
+                text = "出口 台場IC",
+                bigText = "出口 1.2km。台場IC",
+            ),
+            profile = null,
+        )!!
+        assertEquals(1200, exitDaiba.distanceMeters)
+        assertEquals(NavTurnType.OFF_RAMP, exitDaiba.turnType)
+        assertEquals("台場IC", exitDaiba.roadName)
+
+        val exitRawPunct = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "1.2km",
+                text = "出口 。台場IC",
+                bigText = "出口 1.2km。台場IC",
+            ),
+            profile = null,
+        )!!
+        assertEquals(NavTurnType.OFF_RAMP, exitRawPunct.turnType)
+        assertEquals("台場IC", exitRawPunct.roadName)
+
+        // 3. Standalone "出口" must not become roadName
+        val bareExit = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "500m",
+                text = "出口",
+                bigText = "出口 500m",
+            ),
+            profile = null,
+        )!!
+        assertEquals(500, bareExit.distanceMeters)
+        assertEquals(NavTurnType.OFF_RAMP, bareExit.turnType)
+        assertEquals("", bareExit.roadName)
+
+        // 4. Duplicate I-like OCR artifact before IC
+        assertEquals("台場IC", NavNotificationParser.normalizeOcrArtifacts("台場1IC"))
+        assertEquals("台場IC", NavNotificationParser.normalizeOcrArtifacts("台場|IC"))
+        assertEquals("台場IC", NavNotificationParser.normalizeOcrArtifacts("台場lIC"))
+        assertEquals(
+            "1.2km" to "出口 台場IC",
+            NavVisualBannerDetector.cleanBannerOcrText("出口 1.2km。台場1IC"),
+        )
+
+        // 5. Verified Yahoo 90° right-turn hash overrides "入口" text rule
+        val yahooProfile = NavProfile(
+            id = "builtin_yahoo_carnavi",
+            packageName = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+            displayName = "Yahoo!カーナビ",
+            source = NavProfile.SOURCE_BUILTIN,
+            distanceFields = listOf("title", "text", "bigText", "subText"),
+            roadFields = listOf("text", "title", "bigText", "subText"),
+            turnFields = listOf("title", "text", "bigText", "subText"),
+            iconHashMap = mapOf(
+                "0202028204000040" to NavTurnSpec(NavTurnType.TURN, NavTurnSide.RIGHT),
+            ),
+        )
+        val rightEntry = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "100m",
+                text = "海浜公園入口",
+                bigText = "100m·海浜公園入口",
+                iconHash = "0202028204000040",
+            ),
+            profile = yahooProfile,
+        )!!
+        assertEquals(NavTurnType.TURN, rightEntry.turnType)
+        assertEquals(NavTurnSide.RIGHT, rightEntry.turnSide)
+        assertEquals("iconHash", rightEntry.matchedBy)
+        assertEquals("海浜公園入口", rightEntry.roadName)
+    }
+
+    @Test
+    fun fixesJctMisreadSkipYahooBigTextAndResolvesNewYahooHashes() {
+        // 1. OCR JCT artifact normalization
+        assertEquals("浜崎橋JCT", NavNotificationParser.normalizeOcrArtifacts("浜崎橋┘CT"))
+        assertEquals("有明JCT", NavNotificationParser.normalizeOcrArtifacts("有明」CT"))
+        assertEquals("東雲JCT", NavNotificationParser.normalizeOcrArtifacts("東雲]CT"))
+
+        val jctParsed = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "900m",
+                text = "浜崎橋┘CT",
+                bigText = "900m·浜崎橋┘CT",
+            ),
+            profile = null,
+        )!!
+        assertEquals("浜崎橋JCT", jctParsed.roadName)
+        assertEquals(NavTurnType.FORK, jctParsed.turnType)
+
+        // 2. Yahoo VISUAL snapshot must not fall back to raw bigText and leak "間"
+        val noBigTextLeak = NavNotificationParser.parse(
+            NavNotificationSnapshot(
+                packageName = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                appVersionCode = 1L,
+                appVersionName = "1.0",
+                notificationKey = "vis:${NavVisualBannerDetector.PKG_YAHOO_CARNAVI}",
+                title = "2.1km",
+                text = null,
+                subText = null,
+                bigText = "間2.1km",
+                isOngoing = true,
+                iconHash = null,
+                hasIcon = false,
+                postedAtMs = 1L,
+                captureSource = NavCaptureSource.VISUAL,
+            ),
+            profile = null,
+        )!!
+        assertEquals(2100, noBigTextLeak.distanceMeters)
+        assertEquals("", noBigTextLeak.roadName)
+
+        // 3. Verified Yahoo hashes from 231805 export
+        val yahooProfile = NavProfile(
+            id = "builtin_yahoo_carnavi",
+            packageName = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+            displayName = "Yahoo!カーナビ",
+            source = NavProfile.SOURCE_BUILTIN,
+            iconHashMap = mapOf(
+                "2020202020008020" to NavTurnSpec(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED),
+                "0000008041120820" to NavTurnSpec(NavTurnType.FORK, NavTurnSide.LEFT),
+                "0102428202422210" to NavTurnSpec(NavTurnType.U_TURN, NavTurnSide.UNSPECIFIED),
+            ),
+        )
+
+        val uTurn = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "300m",
+                text = "Uターン",
+                bigText = "300m·Uターン",
+                iconHash = "0102428202422210",
+            ),
+            profile = yahooProfile,
+        )!!
+        assertEquals(NavTurnType.U_TURN, uTurn.turnType)
+        assertEquals("iconHash", uTurn.matchedBy)
+
+        val forkOoi = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "2.1km",
+                text = "大井IC",
+                bigText = "間2.1km·大井IC",
+                iconHash = "0000008041120820",
+            ),
+            profile = yahooProfile,
+        )!!
+        assertEquals(NavTurnType.FORK, forkOoi.turnType)
+        assertEquals(NavTurnSide.LEFT, forkOoi.turnSide)
+        assertEquals("iconHash", forkOoi.matchedBy)
+        assertEquals("大井IC", forkOoi.roadName)
+
+        val straightAriake = NavNotificationParser.parse(
+            snapshot(
+                pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                title = "300m",
+                text = "有明JCT",
+                bigText = "300m·有明JCT",
+                iconHash = "2020202020008020",
+            ),
+            profile = yahooProfile,
+        )!!
+        assertEquals(NavTurnType.STRAIGHT, straightAriake.turnType)
+        assertEquals("iconHash", straightAriake.matchedBy)
+    }
+
+    @Test
+    fun normalizesCjkSandwichedColonAndMatchesExactYahooSlightRightHash() {
+        assertEquals("日本橋北詰", NavNotificationParser.normalizeOcrArtifacts("日本橋:北詰"))
+        assertEquals("日本橋北詰", NavNotificationParser.normalizeOcrArtifacts("日本橋：北詰"))
+        assertEquals("日本橋北詰", NavNotificationParser.normalizeOcrArtifacts("日本橋;北詰"))
+        assertEquals("20:39着", NavNotificationParser.normalizeOcrArtifacts("20:39着"))
+
+        val yahooMap = mapOf(
+            "0202020410200000" to NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
+            "0202020810400000" to NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT),
+        )
+        val matched = NavNotificationParser.matchIconHash("0202020810400000", yahooMap)
+        assertNotNull(matched)
+        assertEquals(NavTurnSpec(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT), matched!!.first)
+        assertEquals(0, matched.second)
+    }
 }

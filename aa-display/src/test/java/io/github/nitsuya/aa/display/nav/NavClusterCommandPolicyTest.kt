@@ -172,4 +172,191 @@ class NavClusterCommandPolicyTest {
             NavClusterCommandPolicy.resolveClusterTurnWire(NavTurnType.DESTINATION, NavTurnSide.UNSPECIFIED),
         )
     }
+
+    @Test
+    fun resolveV2ManeuverTypeCoversAllCombinationsAndExcludesInvalidCodes() {
+        for (type in NavTurnType.entries) {
+            for (side in NavTurnSide.entries) {
+                val code = NavClusterCommandPolicy.resolveV2ManeuverType(type, side)
+                val valid = code in 0..29 || code in 32..50
+                assertEquals("Invalid maneuver code $code for $type/$side", true, valid)
+            }
+        }
+        assertEquals(0, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.UNKNOWN, NavTurnSide.UNSPECIFIED))
+        assertEquals(1, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.DEPART, NavTurnSide.UNSPECIFIED))
+        assertEquals(2, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.NAME_CHANGE, NavTurnSide.UNSPECIFIED))
+        assertEquals(5, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.SLIGHT_TURN, NavTurnSide.LEFT))
+        assertEquals(6, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.SLIGHT_TURN, NavTurnSide.RIGHT))
+        assertEquals(36, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.SLIGHT_TURN, NavTurnSide.UNSPECIFIED))
+        assertEquals(7, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.TURN, NavTurnSide.LEFT))
+        assertEquals(8, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.TURN, NavTurnSide.RIGHT))
+        assertEquals(36, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.TURN, NavTurnSide.UNSPECIFIED))
+        assertEquals(9, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.SHARP_TURN, NavTurnSide.LEFT))
+        assertEquals(10, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.SHARP_TURN, NavTurnSide.RIGHT))
+        assertEquals(11, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.U_TURN, NavTurnSide.LEFT))
+        assertEquals(12, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.U_TURN, NavTurnSide.RIGHT))
+        assertEquals(12, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.U_TURN, NavTurnSide.UNSPECIFIED))
+        assertEquals(15, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.ON_RAMP, NavTurnSide.LEFT))
+        assertEquals(16, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.ON_RAMP, NavTurnSide.RIGHT))
+        assertEquals(23, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.OFF_RAMP, NavTurnSide.LEFT))
+        assertEquals(24, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.OFF_RAMP, NavTurnSide.RIGHT))
+        assertEquals(25, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.FORK, NavTurnSide.LEFT))
+        assertEquals(26, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.FORK, NavTurnSide.RIGHT))
+        assertEquals(27, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.MERGE, NavTurnSide.LEFT))
+        assertEquals(28, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.MERGE, NavTurnSide.RIGHT))
+        assertEquals(29, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.MERGE, NavTurnSide.UNSPECIFIED))
+        assertEquals(43, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.ROUNDABOUT_ENTER, NavTurnSide.LEFT))
+        assertEquals(45, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.ROUNDABOUT_ENTER, NavTurnSide.RIGHT))
+        assertEquals(44, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.ROUNDABOUT_EXIT, NavTurnSide.LEFT))
+        assertEquals(46, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.ROUNDABOUT_EXIT, NavTurnSide.RIGHT))
+        assertEquals(32, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.ROUNDABOUT_ENTER_AND_EXIT, NavTurnSide.LEFT))
+        assertEquals(34, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.ROUNDABOUT_ENTER_AND_EXIT, NavTurnSide.RIGHT))
+        assertEquals(36, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.STRAIGHT, NavTurnSide.UNSPECIFIED))
+        assertEquals(41, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.DESTINATION, NavTurnSide.LEFT))
+        assertEquals(42, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.DESTINATION, NavTurnSide.RIGHT))
+        assertEquals(39, NavClusterCommandPolicy.resolveV2ManeuverType(NavTurnType.DESTINATION, NavTurnSide.UNSPECIFIED))
+    }
+
+    @Test
+    fun formatDisplayDistanceHandlesUnitsAndFallbacks() {
+        assertEquals("300", NavClusterCommandPolicy.formatDisplayDistance(300_000, 300, NavDistanceUnit.METERS))
+        assertEquals("1", NavClusterCommandPolicy.formatDisplayDistance(200, 0, NavDistanceUnit.METERS))
+        assertEquals("150", NavClusterCommandPolicy.formatDisplayDistance(150_400, 150, NavDistanceUnit.FEET))
+        assertEquals("250", NavClusterCommandPolicy.formatDisplayDistance(249_600, 250, NavDistanceUnit.YARDS))
+        assertEquals("1.2", NavClusterCommandPolicy.formatDisplayDistance(1_240, 1_240, NavDistanceUnit.KILOMETERS))
+        assertEquals("1.3", NavClusterCommandPolicy.formatDisplayDistance(1_250, 1_250, NavDistanceUnit.KILOMETERS))
+        assertEquals("2", NavClusterCommandPolicy.formatDisplayDistance(2_000, 2_000, NavDistanceUnit.KILOMETERS))
+        assertEquals("12", NavClusterCommandPolicy.formatDisplayDistance(12_400, 12_400, NavDistanceUnit.KILOMETERS))
+        assertEquals("13", NavClusterCommandPolicy.formatDisplayDistance(12_600, 12_600, NavDistanceUnit.KILOMETERS))
+        assertEquals("0.5", NavClusterCommandPolicy.formatDisplayDistance(500, 800, NavDistanceUnit.MILES))
+        assertEquals("10", NavClusterCommandPolicy.formatDisplayDistance(10_000, 16_093, NavDistanceUnit.MILES))
+        assertEquals("450", NavClusterCommandPolicy.formatDisplayDistance(0, 450, NavDistanceUnit.METERS))
+        assertEquals("0", NavClusterCommandPolicy.formatDisplayDistance(0, 0, NavDistanceUnit.METERS))
+        assertEquals("", NavClusterCommandPolicy.formatDisplayDistance(-1, -1, NavDistanceUnit.METERS))
+    }
+
+    @Test
+    fun resolveEffectiveClusterProtocolAutoDetectsEmulatorVersionAndRespectsOverride() {
+        assertEquals(NavClusterProtocolMode.AUTO, NavClusterProtocolMode.fromConfig(null))
+        assertEquals(NavClusterProtocolMode.AUTO, NavClusterProtocolMode.fromConfig("auto"))
+        assertEquals(NavClusterProtocolMode.V2, NavClusterProtocolMode.fromConfig("v2"))
+        assertEquals(NavClusterProtocolMode.V1, NavClusterProtocolMode.fromConfig("v1"))
+        assertEquals(NavClusterProtocolMode.AUTO, NavClusterProtocolMode.fromConfig("invalid"))
+
+        // AUTO: emulator connection or DHU name -> V1
+        assertEquals(
+            NavClusterEffectiveProtocol.V1,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.AUTO,
+                v2BinderAvailable = true,
+                isEmulatorConnection = true,
+                headunitInfo = "Google Desktop Head Unit",
+                protocolMajor = 1,
+                protocolMinor = 7,
+            ),
+        )
+        assertEquals(
+            NavClusterEffectiveProtocol.V1,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.AUTO,
+                v2BinderAvailable = true,
+                isEmulatorConnection = false,
+                headunitInfo = "Google Desktop Head Unit",
+                protocolMajor = null,
+                protocolMinor = null,
+            ),
+        )
+        assertEquals(
+            NavClusterEffectiveProtocol.V1,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.AUTO,
+                v2BinderAvailable = true,
+                isEmulatorConnection = false,
+                headunitInfo = "AA DHU",
+                protocolMajor = 1,
+                protocolMinor = 6,
+            ),
+        )
+
+        // AUTO: real head unit protocol version check
+        assertEquals(
+            NavClusterEffectiveProtocol.V2,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.AUTO,
+                v2BinderAvailable = true,
+                isEmulatorConnection = false,
+                headunitInfo = "Honda 3A0",
+                protocolMajor = 1,
+                protocolMinor = 6,
+            ),
+        )
+        assertEquals(
+            NavClusterEffectiveProtocol.V1,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.AUTO,
+                v2BinderAvailable = true,
+                isEmulatorConnection = false,
+                headunitInfo = "Older Headunit",
+                protocolMajor = 1,
+                protocolMinor = 5,
+            ),
+        )
+        assertEquals(
+            NavClusterEffectiveProtocol.V2,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.AUTO,
+                v2BinderAvailable = true,
+                isEmulatorConnection = false,
+                headunitInfo = "Honda 3A0",
+                protocolMajor = null,
+                protocolMinor = null,
+            ),
+        )
+        assertEquals(
+            NavClusterEffectiveProtocol.V1,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.AUTO,
+                v2BinderAvailable = false,
+                isEmulatorConnection = false,
+                headunitInfo = "Honda 3A0",
+                protocolMajor = 1,
+                protocolMinor = 7,
+            ),
+        )
+
+        // Explicit overrides
+        assertEquals(
+            NavClusterEffectiveProtocol.V1,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.V1,
+                v2BinderAvailable = true,
+                isEmulatorConnection = false,
+                headunitInfo = "Honda 3A0",
+                protocolMajor = 1,
+                protocolMinor = 7,
+            ),
+        )
+        assertEquals(
+            NavClusterEffectiveProtocol.V2,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.V2,
+                v2BinderAvailable = true,
+                isEmulatorConnection = true,
+                headunitInfo = "Google Desktop Head Unit",
+                protocolMajor = 1,
+                protocolMinor = 5,
+            ),
+        )
+        assertEquals(
+            NavClusterEffectiveProtocol.V1,
+            NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = NavClusterProtocolMode.V2,
+                v2BinderAvailable = false,
+                isEmulatorConnection = false,
+                headunitInfo = "Honda 3A0",
+                protocolMajor = 1,
+                protocolMinor = 7,
+            ),
+        )
+    }
 }

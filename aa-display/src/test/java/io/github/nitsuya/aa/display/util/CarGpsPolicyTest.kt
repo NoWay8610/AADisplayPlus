@@ -27,12 +27,41 @@ class CarGpsPolicyTest {
     }
 
     @Test
-    fun prefersLocationSpeedAndFallsBackToCarSpeed() {
-        assertEquals(12.5f, CarGpsPolicy.effectiveSpeedMps(12.5f, true, 10f))
+    fun prefersCarSpeedOverLocationSpeedAndFallsBack() {
+        assertEquals(10f, CarGpsPolicy.effectiveSpeedMps(12.5f, true, 10f))
+        assertEquals(10f, CarGpsPolicy.effectiveSpeedMps(0f, true, 10f))
         assertEquals(10f, CarGpsPolicy.effectiveSpeedMps(0f, false, 10f))
-        assertEquals(8f, CarGpsPolicy.effectiveSpeedMps(-1f, true, 8f))
+        assertEquals(12.5f, CarGpsPolicy.effectiveSpeedMps(12.5f, true, null))
+        assertEquals(12.5f, CarGpsPolicy.effectiveSpeedMps(12.5f, true, -1f))
+        assertEquals(12.5f, CarGpsPolicy.effectiveSpeedMps(12.5f, true, Float.NaN))
+        assertNull(CarGpsPolicy.effectiveSpeedMps(-1f, true, null))
         assertNull(CarGpsPolicy.effectiveSpeedMps(0f, false, -5f))
         assertNull(CarGpsPolicy.effectiveSpeedMps(Float.NaN, true, null))
+    }
+
+    @Test
+    fun resolvesEventElapsedNanosAndWallTimeMs() {
+        val nowElapsed = 10_000_000_000L
+        val nowMs = 1_700_000_000_000L
+        // Valid recent past (350ms ago) is preserved
+        assertEquals(
+            nowElapsed - 350_000_000L,
+            CarGpsPolicy.resolveEventElapsedNanos(nowElapsed - 350_000_000L, nowElapsed),
+        )
+        assertEquals(
+            nowMs - 350L,
+            CarGpsPolicy.resolveWallTimeMs(nowMs, nowElapsed, nowElapsed - 350_000_000L),
+        )
+        // Zero, future, or stale (> 2s) falls back to nowElapsed
+        assertEquals(nowElapsed, CarGpsPolicy.resolveEventElapsedNanos(0L, nowElapsed))
+        assertEquals(nowElapsed, CarGpsPolicy.resolveEventElapsedNanos(nowElapsed + 1_000_000L, nowElapsed))
+        assertEquals(nowElapsed, CarGpsPolicy.resolveEventElapsedNanos(nowElapsed - 2_000_000_001L, nowElapsed))
+        // Exact boundary (2s ago) is preserved
+        assertEquals(
+            nowElapsed - 2_000_000_000L,
+            CarGpsPolicy.resolveEventElapsedNanos(nowElapsed - 2_000_000_000L, nowElapsed),
+        )
+        assertEquals(nowMs, CarGpsPolicy.resolveWallTimeMs(nowMs, nowElapsed, nowElapsed))
     }
 
     @Test
@@ -43,7 +72,7 @@ class CarGpsPolicyTest {
 
     @Test
     fun preferredCarSensorRatesExcludeUiRate() {
-        assertEquals(listOf(3, 1), CarGpsPolicy.PREFERRED_CAR_SENSOR_RATES)
+        assertEquals(listOf(0, 1, 3), CarGpsPolicy.PREFERRED_CAR_SENSOR_RATES)
         assertFalse(CarGpsPolicy.PREFERRED_CAR_SENSOR_RATES.contains(2))
     }
 

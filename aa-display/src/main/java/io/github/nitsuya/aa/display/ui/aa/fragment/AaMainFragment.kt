@@ -12,6 +12,7 @@ import android.support.car.CarConnectionCallback
 import android.view.*
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.Space
 import androidx.core.content.ContextCompat
 import androidx.core.view.InputDeviceCompat
 import com.google.android.gms.car.CarFirstPartyManager
@@ -21,6 +22,7 @@ import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.FragmentAaMainBinding
 import io.github.nitsuya.aa.display.nav.NavClusterCommandPolicy
+import io.github.nitsuya.aa.display.nav.NavClusterProtocolMode
 import io.github.nitsuya.aa.display.nav.NavCustomIconAtlas
 import io.github.nitsuya.aa.display.nav.NavCustomIconStore
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
@@ -37,6 +39,7 @@ import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
 import io.github.nitsuya.aa.display.util.CarGpsPolicy
+import io.github.nitsuya.aa.display.util.MediaBarPolicy
 import io.github.nitsuya.aa.display.util.MediaBarPosition
 import java.util.Locale
 import io.github.nitsuya.aa.display.util.tryOrNull
@@ -91,6 +94,11 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                 if (isAdded) refreshNavConfig()
             }
         }
+        if (key == null || key.startsWith("MediaBar")) {
+            runMain {
+                if (isAdded) refreshMediaBarConfig()
+            }
+        }
     }
 
     private var car:Car? = null
@@ -102,11 +110,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             }
             carGpsBridge?.attachCar(car)
             carNavigationBridge?.attachCar(car)
+            mediaSessionBridge?.onCarConnected()
         }
         override fun onDisconnected(car: Car) {
             carManager = null
             carGpsBridge?.detachCar()
             carNavigationBridge?.detachCar()
+            mediaSessionBridge?.onCarDisconnected()
         }
     }
 
@@ -332,6 +342,9 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         baseBinding.btnMediaNext.setOnClickListener {
             mediaSessionBridge?.skipToNext()
         }
+        baseBinding.btnMediaRepeat.setOnClickListener {
+            mediaSessionBridge?.toggleRepeat()
+        }
     }
 
     private fun setupCarGpsBridge() {
@@ -359,11 +372,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     private fun refreshMediaBarConfig() {
         val enabled = AADisplayConfig.MediaBarEnabled.get(config)
         val position = MediaBarPosition.fromConfig(AADisplayConfig.MediaBarPosition.get(config))
+        val restorePlaybackModes = AADisplayConfig.MediaBarRestorePlaybackModes.get(config)
         if (lastMediaBarEnabled != enabled || lastMediaBarPosition != position) {
             lastMediaBarEnabled = enabled
             lastMediaBarPosition = position
             applyMediaBarLayout(enabled, position)
         }
+        mediaSessionBridge?.setRestorePlaybackModes(restorePlaybackModes)
         if (enabled) {
             mediaSessionBridge?.start()
         } else {
@@ -402,6 +417,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             settingEnabled = AADisplayConfig.CarNavCustomBitmapEnabled.get(config),
             hasRegisteredAtlas = NavCustomIconStore.hasCustomAtlas(requireContext()),
         )
+        val protocolMode = NavClusterProtocolMode.fromConfig(AADisplayConfig.CarNavProtocolMode.get(config))
         if (lastNavDebugEnabled != debugEnabled) {
             lastNavDebugEnabled = debugEnabled
             baseBinding.tvNavDebug.visibility = if (debugEnabled) View.VISIBLE else View.GONE
@@ -413,6 +429,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             debugEnabled = debugEnabled,
             minIntervalFloorMs = pollIntervalMs,
             customBitmapEnabled = customBitmapEnabled,
+            protocolMode = protocolMode,
         )
         if (relayEnabled || captureEnabled) {
             navVisualAnalyzer?.start()
@@ -438,13 +455,22 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         }
     }
 
+    private fun detachFromParent(view: View) {
+        (view.parent as? ViewGroup)?.removeView(view)
+    }
+
     private fun applyMediaBarLayout(enabled: Boolean, position: MediaBarPosition) {
         val bar = baseBinding.mediaBar
         val art = baseBinding.ivMediaArt
         val textBox = baseBinding.mediaTextContainer
         val controls = baseBinding.mediaControlsContainer
+        val mainControls = baseBinding.mediaMainControlsContainer
+        val secondaryControls = baseBinding.mediaSecondaryControlsContainer
+        val btnShuffle = baseBinding.btnMediaShuffle
+        val btnRepeat = baseBinding.btnMediaRepeat
         val density = resources.displayMetrics.density
         fun dp(value: Int): Int = (value * density).toInt()
+        val halfButtonGap = dp(20)
 
         if (!enabled) {
             bar.visibility = View.GONE
@@ -452,6 +478,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         }
 
         moveToDock(bar, dockContainerFor(position))
+
+        secondaryControls.removeAllViews()
+        detachFromParent(btnShuffle)
+        detachFromParent(mainControls)
+        detachFromParent(btnRepeat)
+        detachFromParent(secondaryControls)
+        controls.removeAllViews()
 
         if (position.isHorizontalBar) {
             bar.layoutParams = LinearLayout.LayoutParams(
@@ -469,10 +502,30 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             }
             baseBinding.tvMediaTitle.gravity = Gravity.START
             baseBinding.tvMediaArtist.gravity = Gravity.START
+
+            controls.orientation = LinearLayout.HORIZONTAL
+            controls.gravity = Gravity.CENTER
             controls.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
+            btnShuffle.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginStart = 0
+                marginEnd = halfButtonGap
+            }
+            mainControls.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            btnRepeat.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40)).apply {
+                marginStart = halfButtonGap
+                marginEnd = 0
+            }
+            secondaryControls.visibility = View.GONE
+            controls.addView(btnShuffle)
+            controls.addView(mainControls)
+            controls.addView(btnRepeat)
+            controls.addView(secondaryControls)
         } else {
             bar.layoutParams = LinearLayout.LayoutParams(
                 dp(188),
@@ -492,10 +545,31 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             }
             baseBinding.tvMediaTitle.gravity = Gravity.CENTER_HORIZONTAL
             baseBinding.tvMediaArtist.gravity = Gravity.CENTER_HORIZONTAL
+
+            controls.orientation = LinearLayout.VERTICAL
+            controls.gravity = Gravity.CENTER_HORIZONTAL
             controls.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT,
             )
+            mainControls.layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            )
+            secondaryControls.layoutParams = LinearLayout.LayoutParams(
+                dp(144),
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+            ).apply {
+                topMargin = halfButtonGap
+            }
+            secondaryControls.visibility = View.VISIBLE
+            btnShuffle.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            btnRepeat.layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
+            secondaryControls.addView(btnShuffle)
+            secondaryControls.addView(Space(requireContext()), LinearLayout.LayoutParams(0, 0, 1f))
+            secondaryControls.addView(btnRepeat)
+            controls.addView(mainControls)
+            controls.addView(secondaryControls)
         }
 
         bar.visibility = View.VISIBLE
@@ -685,7 +759,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             else -> "CLUS:N"
         }
         val focTag = if (snapshot.hasNavFocus) "FOC:Y" else "FOC:N"
-        val txTag = "TX:${snapshot.txCount}"
+        val txTag = if (snapshot.protocolTag.isNotEmpty()) "TX:${snapshot.txCount}(${snapshot.protocolTag})" else "TX:${snapshot.txCount}"
         val guidance = snapshot.guidance
         baseBinding.tvNavDebug.text = if (guidance != null) {
             val dist = if (guidance.distanceMeters >= 0) "${guidance.distanceMeters}m" else "-"
@@ -755,6 +829,19 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             else -> 0.4f
         }
         baseBinding.btnMediaShuffle.imageTintList = ColorStateList.valueOf(Color.WHITE)
+
+        val repeatSupported = state.hasSession && state.repeatSupported
+        baseBinding.btnMediaRepeat.setImageResource(
+            if (MediaBarPolicy.isRepeatOne(state.repeatMode)) R.drawable.ic_media_repeat_one_24
+            else R.drawable.ic_media_repeat_24
+        )
+        baseBinding.btnMediaRepeat.isEnabled = repeatSupported
+        baseBinding.btnMediaRepeat.alpha = when {
+            !repeatSupported -> 0.2f
+            MediaBarPolicy.isRepeatEnabled(state.repeatMode) -> 1.0f
+            else -> 0.4f
+        }
+        baseBinding.btnMediaRepeat.imageTintList = ColorStateList.valueOf(Color.WHITE)
     }
 
     // VD 尺寸单一权威源 = surface 回调（覆盖 Available 重建 + SizeChanged 两条路径）。

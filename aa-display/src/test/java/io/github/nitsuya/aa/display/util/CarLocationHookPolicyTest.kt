@@ -145,4 +145,51 @@ class CarLocationHookPolicyTest {
             )
         )
     }
+
+    @Test
+    fun resolvesInjectedTimestampsPreservingRecentPastAndMonotonicity() {
+        val nowMs = 1_700_000_000_000L
+        val nowElapsed = 50_000_000_000L
+
+        // Recent past timestamp is preserved and wall clock adjusted accordingly
+        val recentSource = nowElapsed - 250_000_000L
+        val first = CarLocationHookPolicy.resolveInjectedTimestamps(
+            sourceElapsedNanos = recentSource,
+            nowMs = nowMs,
+            nowElapsedNanos = nowElapsed,
+            lastInjectedElapsedNanos = 0L,
+        )
+        assertEquals(recentSource, first.elapsedRealtimeNanos)
+        assertEquals(nowMs - 250L, first.timeMs)
+
+        // Duplicate / non-increasing timestamp bumps strictly forward within nowElapsed
+        val duplicate = CarLocationHookPolicy.resolveInjectedTimestamps(
+            sourceElapsedNanos = recentSource,
+            nowMs = nowMs,
+            nowElapsedNanos = nowElapsed,
+            lastInjectedElapsedNanos = recentSource,
+        )
+        assertEquals(recentSource + 1_000_000L, duplicate.elapsedRealtimeNanos)
+        assertEquals(nowMs - 249L, duplicate.timeMs)
+
+        // When lastInjected == nowElapsed, monotonicity still advances by +1ns
+        val atNow = CarLocationHookPolicy.resolveInjectedTimestamps(
+            sourceElapsedNanos = nowElapsed,
+            nowMs = nowMs,
+            nowElapsedNanos = nowElapsed,
+            lastInjectedElapsedNanos = nowElapsed,
+        )
+        assertEquals(nowElapsed + 1L, atNow.elapsedRealtimeNanos)
+        assertEquals(nowMs, atNow.timeMs)
+
+        // Out-of-range (future or stale > 2s) clamps to nowElapsed when > lastInjected
+        val stale = CarLocationHookPolicy.resolveInjectedTimestamps(
+            sourceElapsedNanos = nowElapsed - 5_000_000_000L,
+            nowMs = nowMs,
+            nowElapsedNanos = nowElapsed,
+            lastInjectedElapsedNanos = recentSource,
+        )
+        assertEquals(nowElapsed, stale.elapsedRealtimeNanos)
+        assertEquals(nowMs, stale.timeMs)
+    }
 }

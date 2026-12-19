@@ -2,6 +2,7 @@ package io.github.nitsuya.aa.display.util
 
 import android.content.SharedPreferences
 import io.github.nitsuya.aa.display.nav.NavClusterCommandPolicy
+import io.github.nitsuya.aa.display.nav.NavClusterProtocolMode
 import java.io.StringReader
 import java.util.*
 import kotlin.streams.toList
@@ -31,12 +32,14 @@ sealed class AADisplayConfig<T>(val key: String) {
     object DisplayImePolicy: IntConfig("DisplayImePolicy", 0) //WindowManager.DISPLAY_IME_POLICY_LOCAL:0, WindowManager.DISPLAY_IME_POLICY_FALLBACK_DISPLAY:1
     object MediaBarEnabled: BooleanConfig("MediaBarEnabled", false)
     object MediaBarPosition: StringConfig("MediaBarPosition", "bottom")
+    object MediaBarRestorePlaybackModes: BooleanConfig("MediaBarRestorePlaybackModes", true)
     object CarGpsOverrideEnabled: BooleanConfig("CarGpsOverrideEnabled", false)
     object CarGpsOverrideMode: StringConfig("CarGpsOverrideMode", "system")
     object CarGpsStaleTimeoutSec: IntConfig("CarGpsStaleTimeoutSec", CarGpsPolicy.DEFAULT_STALE_TIMEOUT_SEC)
     object GpsDebugBarEnabled: BooleanConfig("GpsDebugBarEnabled", false)
     object GpsDebugBarPosition: StringConfig("GpsDebugBarPosition", "top")
     object CarNavClusterEnabled: BooleanConfig("CarNavClusterEnabled", false)
+    object CarNavProtocolMode: StringConfig("CarNavProtocolMode", NavClusterProtocolMode.AUTO.configValue)
     object CarNavCaptureEnabled: BooleanConfig("CarNavCaptureEnabled", false)
     object CarNavDebugEnabled: BooleanConfig("CarNavDebugEnabled", false)
     object CarNavPollIntervalMs: IntConfig("CarNavPollIntervalMs", NavClusterCommandPolicy.DEFAULT_POLL_INTERVAL_MS.toInt())

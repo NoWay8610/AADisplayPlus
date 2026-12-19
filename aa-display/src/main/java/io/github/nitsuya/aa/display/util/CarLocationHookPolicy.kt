@@ -13,10 +13,41 @@ data class LocationResultFactory(
     val kind: LocationResultFactoryKind,
 )
 
+data class ResolvedLocationTimestamps(
+    val timeMs: Long,
+    val elapsedRealtimeNanos: Long,
+)
+
 object CarLocationHookPolicy {
     val TARGET_PROVIDERS = setOf("gps", "fused")
+    const val DEFAULT_HORIZONTAL_ACCURACY_METERS = 5.0f
+    const val DEFAULT_VERTICAL_ACCURACY_METERS = 5.0f
+    const val DEFAULT_SPEED_ACCURACY_MPS = 1.0f
+    const val DEFAULT_BEARING_ACCURACY_DEGREES = 10.0f
 
     fun isTargetProvider(name: String?): Boolean = name != null && name in TARGET_PROVIDERS
+
+    fun resolveInjectedTimestamps(
+        sourceElapsedNanos: Long,
+        nowMs: Long,
+        nowElapsedNanos: Long,
+        lastInjectedElapsedNanos: Long,
+        maxPastSkewNanos: Long = CarGpsPolicy.MAX_EVENT_TIMESTAMP_SKEW_NANOS,
+    ): ResolvedLocationTimestamps {
+        val baseElapsed = CarGpsPolicy.resolveEventElapsedNanos(
+            eventTimestampNanos = sourceElapsedNanos,
+            nowElapsedNanos = nowElapsedNanos,
+            maxPastSkewNanos = maxPastSkewNanos,
+        )
+        val resolvedElapsed = if (lastInjectedElapsedNanos > 0L && baseElapsed <= lastInjectedElapsedNanos) {
+            val bumped = maxOf(baseElapsed, minOf(nowElapsedNanos, lastInjectedElapsedNanos + 1_000_000L))
+            if (bumped <= lastInjectedElapsedNanos) lastInjectedElapsedNanos + 1L else bumped
+        } else {
+            baseElapsed
+        }
+        val wallTimeMs = CarGpsPolicy.resolveWallTimeMs(nowMs, nowElapsedNanos, resolvedElapsed)
+        return ResolvedLocationTimestamps(timeMs = wallTimeMs, elapsedRealtimeNanos = resolvedElapsed)
+    }
 
     fun isValidCoordinates(lat: Double, lon: Double): Boolean {
         return lat.isFinite() && lon.isFinite() && lat in -90.0..90.0 && lon in -180.0..180.0

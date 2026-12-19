@@ -3,14 +3,18 @@ package io.github.nitsuya.aa.display.ui.aa
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.Handler
+import android.os.IBinder
 import android.os.Looper
 import android.os.SystemClock
 import android.support.car.Car
 import android.support.car.CarAppFocusManager
+import android.support.car.CarInfoManager
 import android.support.car.navigation.CarNavigationInstrumentCluster
 import android.support.car.navigation.CarNavigationStatusManager
 import android.util.Log
 import io.github.nitsuya.aa.display.nav.NavClusterCommandPolicy
+import io.github.nitsuya.aa.display.nav.NavClusterEffectiveProtocol
+import io.github.nitsuya.aa.display.nav.NavClusterProtocolMode
 import io.github.nitsuya.aa.display.nav.NavCustomIconAtlas
 import io.github.nitsuya.aa.display.nav.NavCustomIconStore
 import io.github.nitsuya.aa.display.nav.NavExcludedPackages
@@ -39,6 +43,7 @@ data class NavClusterDebugSnapshot(
     val hasNavFocus: Boolean,
     val navActiveOnCluster: Boolean = false,
     val txCount: Int = 0,
+    val protocolTag: String = "",
     val activePackage: String?,
     val profileId: String?,
     val guidance: NavParsedGuidance?,
@@ -77,6 +82,13 @@ class CarNavigationBridge(
 
     private var appFocusManager: CarAppFocusManager? = null
     private var navStatusManager: CarNavigationStatusManager? = null
+    private var navStatusBinder: IBinder? = null
+    private var isEmulatorConnection: Boolean = false
+    private var headunitInfoText: String? = null
+    private var headunitProtocolVersion: Pair<Int, Int>? = null
+    private var protocolMode: NavClusterProtocolMode = NavClusterProtocolMode.AUTO
+    private var lastProtocolTag: String = ""
+    private var loggedV2Fallback = false
     private var carConnected = false
 
     private var clusterStarted = false
@@ -192,8 +204,42 @@ class CarNavigationBridge(
             lastError = "NAV_MGR:${e.javaClass.simpleName}"
         }.getOrNull()
 
+        val connType = runCatching { car.carConnectionType }.getOrDefault(Car.CONNECTION_TYPE_UNKNOWN)
+        isEmulatorConnection = connType == Car.CONNECTION_TYPE_ADB_EMULATOR ||
+            connType == Car.CONNECTION_TYPE_EMULATOR ||
+            connType == Car.CONNECTION_TYPE_ON_DEVICE_EMULATOR
+
+        val infoMgr = runCatching {
+            car.getCarManager(Car.INFO_SERVICE) as? CarInfoManager
+        }.getOrNull()
+        headunitInfoText = infoMgr?.let { mgr ->
+            listOfNotNull(
+                runCatching { mgr.manufacturer }.getOrNull(),
+                runCatching { mgr.model }.getOrNull(),
+                runCatching { mgr.headunitManufacturer }.getOrNull(),
+                runCatching { mgr.headunitModel }.getOrNull(),
+            ).filter { it.isNotBlank() }.joinToString(" ").ifBlank { null }
+        }
+        headunitProtocolVersion = infoMgr?.let { CarNavigationV2Transporter.extractHeadunitProtocolVersion(it) }
+
         navStatusManager = navMgr
         if (navMgr != null) {
+            navStatusBinder = CarNavigationV2Transporter.extractNavigationStatusBinder(navMgr)
+            loggedV2Fallback = false
+            val resolvedProto = NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+                mode = protocolMode,
+                v2BinderAvailable = navStatusBinder != null,
+                isEmulatorConnection = isEmulatorConnection,
+                headunitInfo = headunitInfoText,
+                protocolMajor = headunitProtocolVersion?.first,
+                protocolMinor = headunitProtocolVersion?.second,
+            )
+            Log.i(
+                TAG,
+                "cluster attach: connType=$connType, emu=$isEmulatorConnection, " +
+                    "hu='$headunitInfoText', proto=$headunitProtocolVersion, " +
+                    "v2Binder=${navStatusBinder != null}, mode=$protocolMode -> $resolvedProto",
+            )
             runCatching {
                 navMgr.addListener(navigationCallback)
             }.onFailure { e ->
@@ -214,6 +260,12 @@ class CarNavigationBridge(
         abandonNavFocusIfNeeded()
 
         navStatusManager = null
+        navStatusBinder = null
+        isEmulatorConnection = false
+        headunitInfoText = null
+        headunitProtocolVersion = null
+        lastProtocolTag = ""
+        loggedV2Fallback = false
         appFocusManager = null
         carConnected = false
         clusterStarted = false
@@ -238,12 +290,15 @@ class CarNavigationBridge(
         debugEnabled: Boolean,
         minIntervalFloorMs: Long = MIN_INTERVAL_FLOOR_MS,
         customBitmapEnabled: Boolean = false,
+        protocolMode: NavClusterProtocolMode = NavClusterProtocolMode.AUTO,
     ) {
         val prevCustomBitmapEnabled = this.customBitmapEnabled
+        val prevProtocolMode = this.protocolMode
         this.relayEnabled = relayEnabled
         this.captureEnabled = captureEnabled
         this.debugEnabled = debugEnabled
         this.customBitmapEnabled = customBitmapEnabled
+        this.protocolMode = protocolMode
         this.minIntervalFloorMs = minIntervalFloorMs.coerceIn(
             NavClusterCommandPolicy.MIN_POLL_INTERVAL_MS,
             NavClusterCommandPolicy.MAX_POLL_INTERVAL_MS,
@@ -282,7 +337,9 @@ class CarNavigationBridge(
             debugTickScheduled = false
             mainHandler.removeCallbacks(debugTickRunnable)
         }
-        if (relayEnabled && carConnected && clusterStarted && hasNavFocus && prevCustomBitmapEnabled != customBitmapEnabled) {
+        if (relayEnabled && carConnected && clusterStarted && hasNavFocus &&
+            (prevCustomBitmapEnabled != customBitmapEnabled || prevProtocolMode != protocolMode)
+        ) {
             lastGuidance?.let { sendGuidanceToCluster(it, lastProfile, lastIconBitmap, force = true) }
         }
         emitSnapshot()
@@ -423,6 +480,56 @@ class CarNavigationBridge(
             null
         }
 
+        val v2Binder = navStatusBinder
+        val effectiveProtocol = NavClusterCommandPolicy.resolveEffectiveClusterProtocol(
+            mode = protocolMode,
+            v2BinderAvailable = v2Binder != null,
+            isEmulatorConnection = isEmulatorConnection,
+            headunitInfo = headunitInfoText,
+            protocolMajor = headunitProtocolVersion?.first,
+            protocolMinor = headunitProtocolVersion?.second,
+        )
+        if (effectiveProtocol == NavClusterEffectiveProtocol.V2 && v2Binder != null) {
+            val maneuverType = NavClusterCommandPolicy.resolveV2ManeuverType(guidance.turnType, guidance.turnSide)
+            val iconPng = customIcon?.let { CarNavigationV2Transporter.encodeBitmapPng(it) }
+            val stateOk = CarNavigationV2Transporter.sendNavigationState(
+                binder = v2Binder,
+                maneuverType = maneuverType,
+                roundaboutExitNumber = turnNumber,
+                roundaboutExitAngle = -1,
+                road = road,
+                iconPng = iconPng,
+            )
+            val distOk = if (stateOk && (guidance.distanceMeters >= 0 || guidance.timeSeconds >= 0)) {
+                val displayValue = NavClusterCommandPolicy.formatDisplayDistance(
+                    displayDistanceE3 = guidance.displayDistanceE3,
+                    distanceMeters = guidance.distanceMeters,
+                    unit = guidance.displayDistanceUnit,
+                )
+                CarNavigationV2Transporter.sendNavigationCurrentPosition(
+                    binder = v2Binder,
+                    distanceMeters = guidance.distanceMeters,
+                    displayValue = displayValue,
+                    displayUnits = guidance.displayDistanceUnit.aaCode,
+                    displayDistanceE3 = guidance.displayDistanceE3.toLong(),
+                    timeSeconds = guidance.timeSeconds.toLong(),
+                )
+            } else {
+                stateOk
+            }
+            if (stateOk && distOk) {
+                lastProtocolTag = "v2"
+                txCount++
+                lastSendElapsedMs = now
+                lastError = null
+                return
+            }
+            if (!loggedV2Fallback) {
+                loggedV2Fallback = true
+                Log.w(TAG, "v2 cluster send failed (stateOk=$stateOk, distOk=$distOk); falling back to v1")
+            }
+        }
+
         runCatching {
             if (customIcon != null) {
                 navMgr.sendNavigationTurnEvent(turnCode, road, -1, turnNumber, customIcon, sideCode)
@@ -437,6 +544,7 @@ class CarNavigationBridge(
                     guidance.displayDistanceUnit.aaCode,
                 )
             }
+            lastProtocolTag = "v1"
             txCount++
             lastSendElapsedMs = now
             lastError = null
@@ -495,6 +603,7 @@ class CarNavigationBridge(
                 hasNavFocus = hasNavFocus,
                 navActiveOnCluster = navActiveOnCluster,
                 txCount = txCount,
+                protocolTag = lastProtocolTag,
                 activePackage = activePackage,
                 profileId = activeProfileId,
                 guidance = lastGuidance,

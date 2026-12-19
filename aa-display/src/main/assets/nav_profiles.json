@@ -46,7 +46,22 @@
     "roadFields": ["text", "title", "bigText", "subText"],
     "turnFields": ["title", "text", "bigText", "subText"],
     "keywordRules": [],
-    "iconHashMap": {}
+    "iconHashMap": {
+      "1010101010004010": {"type": "STRAIGHT", "side": "UNSPECIFIED"},
+      "1020202020200000": {"type": "STRAIGHT", "side": "UNSPECIFIED"},
+      "0020808080800000": {"type": "STRAIGHT", "side": "UNSPECIFIED"},
+      "2020202020008020": {"type": "STRAIGHT", "side": "UNSPECIFIED"},
+      "0000000808800808": {"type": "TURN", "side": "LEFT"},
+      "0000000008800808": {"type": "TURN", "side": "LEFT"},
+      "0000001008800810": {"type": "TURN", "side": "LEFT"},
+      "0202028204000040": {"type": "TURN", "side": "RIGHT"},
+      "0000000042220840": {"type": "SLIGHT_TURN", "side": "LEFT"},
+      "0202020410200000": {"type": "SLIGHT_TURN", "side": "RIGHT"},
+      "0202020810400000": {"type": "SLIGHT_TURN", "side": "RIGHT"},
+      "0000202020120810": {"type": "FORK", "side": "LEFT"},
+      "0000008041120820": {"type": "FORK", "side": "LEFT"},
+      "0102428202422210": {"type": "U_TURN", "side": "UNSPECIFIED"}
+    }
   },
   {
     "id": "builtin_carnavitime",

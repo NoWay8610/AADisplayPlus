@@ -66,13 +66,13 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
                 initXposed = true
                 baseBinding.ivIcon.setImageResource(R.drawable.ic_round_check_circle_24)
                 baseBinding.tvActive.setText(R.string.activated)
-                baseBinding.tvVersion.text = "${CoreApi.versionName}"
+                baseBinding.tvVersion.text = formatDisplayVersion(CoreApi.versionName)
             }
             else -> {
                 initXposed = true
                 baseBinding.ivIcon.setImageResource(R.drawable.ic_warning_amber_24)
                 baseBinding.tvActive.setText(R.string.need_reboot)
-                baseBinding.tvVersion.text = getString(R.string.version_mismatch_format, CoreApi.versionName, BuildConfig.VERSION_NAME)
+                baseBinding.tvVersion.text = getString(R.string.version_mismatch_format, CoreApi.versionName, formatDisplayVersion(BuildConfig.VERSION_NAME))
                 baseBinding.mcvStatus.setCardBackgroundColor(MaterialColors.harmonizeWithPrimary(this, getColor(R.color.color_warning)))
                 baseBinding.mcvStatus.setOnClickListener {
                     MaterialAlertDialogBuilder(this)
@@ -96,6 +96,12 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
     override fun onResume() {
         super.onResume()
         refreshSettingsSummary()
+    }
+
+    private fun formatDisplayVersion(versionName: String?): String {
+        val base = versionName.orEmpty()
+        if (base.isEmpty()) return ""
+        return if (BuildConfig.DEBUG && !base.endsWith("-debug")) "$base-debug" else base
     }
 
     private fun refreshSettingsSummary() {

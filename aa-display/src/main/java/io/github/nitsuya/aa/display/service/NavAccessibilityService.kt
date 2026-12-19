@@ -19,6 +19,7 @@ import io.github.nitsuya.aa.display.nav.NavExcludedPackages
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.nav.NavProfileStore
 import io.github.nitsuya.aa.display.nav.NavUiNodeExtractor
+import io.github.nitsuya.aa.display.nav.NavVisualBannerDetector
 import io.github.nitsuya.aa.display.nav.UiTextNode
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
@@ -205,6 +206,16 @@ class NavAccessibilityService : AccessibilityService() {
             return
         }
         NavNotificationBus.lastForegroundPackage = pkg
+        if (!isStandalonePhoneScan && NavVisualBannerDetector.prefersVisualTopBanner(pkg)) {
+            if (lastDispatchedPkg != null) {
+                val prev = lastDispatchedPkg!!
+                lastDispatchedPkg = null
+                lastFingerprint = null
+                NavNotificationBus.dispatchRemoved(prev, "vd:$prev")
+            }
+            NavNotificationBus.lastAccessibilityDiag = "VD:$vdId VIS_PREF:$pkg"
+            return
+        }
         if (isStandalonePhoneScan && !NavProfileStore.hasProfileForPackage(this, pkg)) {
             NavNotificationBus.lastAccessibilityDiag = "PHONE:${pkg.substringAfterLast('.')}"
             return

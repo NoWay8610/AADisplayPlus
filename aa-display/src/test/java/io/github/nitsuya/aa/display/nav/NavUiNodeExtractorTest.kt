@@ -142,4 +142,74 @@ class NavUiNodeExtractorTest {
         assertNotNull(snapshot)
         assertNull(NavNotificationParser.parse(snapshot!!, null))
     }
+
+    @Test
+    fun combinesYahooCarNaviSplitDistanceNodesAndIgnoresSkewerAndZoomText() {
+        val nodes = listOf(
+            UiTextNode(viewId = null, text = "410", contentDescription = null, top = 40, bottom = 110, left = 120, right = 220),
+            UiTextNode(viewId = null, text = null, contentDescription = "右斜め方向", top = 40, bottom = 120, left = 20, right = 100),
+            UiTextNode(viewId = null, text = "m", contentDescription = null, top = 70, bottom = 110, left = 225, right = 260),
+            UiTextNode(viewId = null, text = "・", contentDescription = null, top = 60, bottom = 100, left = 265, right = 280),
+            UiTextNode(viewId = "jp.co.yahoo.android.apps.navi:id/cross_name", text = "5.6km", contentDescription = null, top = 160, bottom = 200, left = 1500, right = 1650),
+            UiTextNode(viewId = "jp.co.yahoo.android.apps.navi:id/controller_vics", text = "20:00", contentDescription = null, top = 210, bottom = 250, left = 1400, right = 1500),
+            UiTextNode(viewId = "jp.co.yahoo.android.apps.navi:id/navigation_highway_view_skewer", text = null, contentDescription = "Skewer", top = 260, bottom = 600, left = 1500, right = 1700),
+            UiTextNode(viewId = "jp.co.yahoo.android.apps.navi:id/zoom_text", text = "60m", contentDescription = null, top = 800, bottom = 840, left = 1400, right = 1500),
+        )
+
+        val snapshot = NavUiNodeExtractor.buildSnapshotFromNodes(
+            packageName = "jp.co.yahoo.android.apps.navi",
+            versionCode = 485L,
+            versionName = "6.51.0",
+            displayHeight = 1080,
+            nodes = nodes,
+            postedAtMs = 10_000L,
+        )!!
+
+        assertEquals("410m 右斜め方向", snapshot.title)
+        assertNull(snapshot.text)
+
+        val guidance = NavNotificationParser.parse(snapshot, null)!!
+        assertEquals(NavTurnType.SLIGHT_TURN, guidance.turnType)
+        assertEquals(NavTurnSide.RIGHT, guidance.turnSide)
+        assertEquals(410, guidance.distanceMeters)
+        assertEquals("", guidance.roadName)
+    }
+
+    @Test
+    fun combinesSplitDistanceNodesProportionallyAcrossScreenHeights() {
+        // Tall display (2400px): vertical offset 200px (~8.3% of height, > old 120px cap) must still combine
+        val tallNodes = listOf(
+            UiTextNode(viewId = null, text = "2.5", contentDescription = null, top = 80, bottom = 200, left = 200, right = 400),
+            UiTextNode(viewId = null, text = "km", contentDescription = null, top = 280, bottom = 360, left = 410, right = 500),
+            UiTextNode(viewId = null, text = null, contentDescription = "直進", top = 80, bottom = 240, left = 40, right = 180),
+        )
+        val tallSnap = NavUiNodeExtractor.buildSnapshotFromNodes(
+            packageName = "jp.co.yahoo.android.apps.navi",
+            versionCode = 485L,
+            versionName = "6.51.0",
+            displayHeight = 2400,
+            nodes = tallNodes,
+            postedAtMs = 1L,
+        )!!
+        assertEquals("2.5km 直進", tallSnap.title)
+
+        // Compact display (480px): distant unit node at top=200 (delta=180px = 37.5%) must NOT combine with num at top=20
+        val compactNodes = listOf(
+            UiTextNode(viewId = null, text = "300", contentDescription = null, top = 20, bottom = 50, left = 50, right = 100),
+            UiTextNode(viewId = null, text = "m", contentDescription = null, top = 200, bottom = 225, left = 50, right = 70),
+            UiTextNode(viewId = "jp.co.yahoo.android.apps.navi:id/banner", text = "1.2km 左折", contentDescription = null, top = 20, bottom = 55, left = 120, right = 300),
+        )
+        val compactSnap = NavUiNodeExtractor.buildSnapshotFromNodes(
+            packageName = "jp.co.yahoo.android.apps.navi",
+            versionCode = 485L,
+            versionName = "6.51.0",
+            displayHeight = 480,
+            nodes = compactNodes,
+            postedAtMs = 2L,
+        )!!
+        val compactParsed = NavNotificationParser.parse(compactSnap, null)!!
+        assertEquals(1200, compactParsed.distanceMeters)
+        assertEquals(NavTurnType.TURN, compactParsed.turnType)
+        assertEquals(NavTurnSide.LEFT, compactParsed.turnSide)
+    }
 }

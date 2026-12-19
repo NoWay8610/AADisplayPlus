@@ -32,4 +32,16 @@
         <item>system</item>
         <item>mock</item>
     </string-array>
+
+    <string-array name="car_nav_protocol_mode_keys">
+        <item>Auto (Recommended)</item>
+        <item>v2 (Modern head units)</item>
+        <item>v1 (Legacy / DHU emulator)</item>
+    </string-array>
+
+    <string-array name="car_nav_protocol_mode_values">
+        <item>auto</item>
+        <item>v2</item>
+        <item>v1</item>
+    </string-array>
 </resources>
