@@ -64,10 +64,14 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
 
         /**
          * Synchronous display power toggle for use from power button hook.
-         * Returns true if SurfaceControl succeeded, false if it failed.
+         * Returns true if display power off/on succeeded, false if it failed.
          */
         fun toggleDisplayPowerSync(): Boolean {
             return mDisplayWindow?.toggleDisplayPower() ?: false
+        }
+
+        fun setDisplayPowerSync(displayPower: Boolean): Boolean {
+            return mDisplayWindow?.toggleDisplayPower(displayPower) ?: false
         }
 
         @SuppressLint("UnspecifiedRegisterReceiverFlag")
