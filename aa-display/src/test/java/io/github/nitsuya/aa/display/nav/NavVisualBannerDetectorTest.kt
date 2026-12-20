@@ -1015,4 +1015,120 @@ class NavVisualBannerDetectorTest {
         val emptyGreen = IntArray(w * h) { yahooGreen }
         assertNull(NavVisualBannerDetector.prepareBannerTextForOcr(emptyGreen, w, h))
     }
+
+    @Test
+    fun `detectBlueBanner accepts MoviLink daytime blue and rejects lavender, pale water, and cyan`() {
+        val w = 320
+        val h = 180
+        val dayMapBg = 0xFFEFECE6.toInt()
+        val moviLinkDayBlue = 0xFF6699FF.toInt()
+        val paleWater = 0xFFAADAFF.toInt()
+
+        val pixels = IntArray(w * h) { dayMapBg }
+        // Lavender road label, pale map water, and cyan route must all be ignored
+        fillRect(pixels, w, h, 140, 140, 220, 154, lavenderLabel)
+        fillRect(pixels, w, h, 220, 20, 300, 40, paleWater)
+        fillRect(pixels, w, h, 180, 0, 184, 180, cyanRoute)
+        assertNull(NavVisualBannerDetector.detectBlueBanner(pixels, w, h))
+
+        // Add daytime MoviLink turn card (#6699FF) with white arrow and text
+        val bLeft = 0
+        val bTop = (h * 0.63f).toInt()
+        val bRight = (w * 0.24f).toInt()
+        val bBottom = (h * 0.72f).toInt()
+        fillRect(pixels, w, h, bLeft, bTop, bRight, bBottom, moviLinkDayBlue)
+        val bh = bBottom - bTop
+        val bw = bRight - bLeft
+        fillRect(
+            pixels, w, h,
+            bLeft + (bh * 0.25f).toInt(),
+            bTop + (bh * 0.20f).toInt(),
+            bLeft + (bh * 0.55f).toInt(),
+            bBottom - (bh * 0.20f).toInt(),
+            pureWhite,
+        )
+        fillRect(
+            pixels, w, h,
+            bLeft + (bh * 1.1f).toInt(),
+            bTop + (bh * 0.30f).toInt(),
+            bRight - (bw * 0.12f).toInt(),
+            bTop + (bh * 0.65f).toInt(),
+            pureWhite,
+        )
+
+        val detected = NavVisualBannerDetector.detectBlueBanner(pixels, w, h)
+        assertNotNull("Expected MoviLink daytime #6699FF banner to be detected", detected)
+
+        val cropW = bRight - bLeft
+        val cropH = bBottom - bTop
+        val crop = cropPixels(pixels, w, PixelBounds(bLeft, bTop, bRight, bBottom))
+        val trimmed = NavVisualBannerDetector.trimBannerBounds(crop, cropW, cropH)
+        assertNotNull(trimmed)
+        val splitX = NavVisualBannerDetector.findArrowTextSplitX(crop, cropW, cropH)
+        assertTrue("Expected split between arrow and text, got $splitX", splitX in 10..20)
+        val arrowPx = extractArrowSlice(crop, cropW, cropH, splitX)
+        assertNotNull(NavVisualBannerDetector.analyzeArrow(arrowPx, splitX, cropH))
+
+        // OCR preparation converts daytime #6699FF background to pure white and text to pure black
+        val textW = cropW - splitX
+        val textPx = IntArray(textW * cropH)
+        for (y in 0 until cropH) {
+            System.arraycopy(crop, y * cropW + splitX, textPx, y * textW, textW)
+        }
+        val prepared = NavVisualBannerDetector.prepareBannerTextForOcr(textPx, textW, cropH)
+        assertNotNull(prepared)
+        prepared!!
+        assertEquals(0xFFFFFFFF.toInt(), prepared.pixels[0])
+        assertTrue(prepared.pixels.any { it == 0xFF000000.toInt() })
+        // Empty #6699FF strip must return null
+        val emptyDay = IntArray(120 * 24) { moviLinkDayBlue }
+        assertNull(NavVisualBannerDetector.prepareBannerTextForOcr(emptyDay, 120, 24))
+    }
+
+    @Test
+    fun `detectYahooTopBanner detects daytime local blue and highway green themes`() {
+        val w = 320
+        val h = 180
+        val dayMapBg = 0xFFEFECE6.toInt()
+
+        val localDayColors = listOf(0xFF0059E0.toInt(), 0xFF1C46C5.toInt(), 0xFF0165FF.toInt())
+        for (bg in localDayColors) {
+            val pixels = IntArray(w * h) { dayMapBg }
+            fillRect(pixels, w, h, 0, 0, w, 16, bg)
+            fillRect(pixels, w, h, 0, 0, 22, 23, bg)
+            fillRect(pixels, w, h, 9, 6, 12, 19, pureWhite)
+            fillRect(pixels, w, h, 6, 5, 15, 8, pureWhite)
+            fillRect(pixels, w, h, 32, 4, 120, 12, pureWhite)
+
+            val detected = NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h)
+            assertNotNull("Expected daytime Yahoo local blue detection for #${Integer.toHexString(bg)}", detected)
+            assertEquals(YahooBannerTheme.LOCAL_BLUE, detected!!.theme)
+
+            val textCrop = cropPixels(pixels, w, PixelBounds(30, 0, w, 16))
+            val prepared = NavVisualBannerDetector.prepareBannerTextForOcr(textCrop, w - 30, 16)
+            assertNotNull(prepared)
+            assertEquals(0xFFFFFFFF.toInt(), prepared!!.pixels[0])
+            assertTrue(prepared.pixels.any { it == 0xFF000000.toInt() })
+        }
+
+        val highwayDayColors = listOf(0xFF008212.toInt(), 0xFF028849.toInt(), 0xFF03A056.toInt())
+        for (bg in highwayDayColors) {
+            val pixels = IntArray(w * h) { dayMapBg }
+            fillRect(pixels, w, h, 0, 0, w, 16, bg)
+            fillRect(pixels, w, h, 0, 0, 22, 23, bg)
+            fillRect(pixels, w, h, 9, 6, 12, 19, pureWhite)
+            fillRect(pixels, w, h, 6, 5, 15, 8, pureWhite)
+            fillRect(pixels, w, h, 32, 4, 150, 12, pureWhite)
+
+            val detected = NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h)
+            assertNotNull("Expected daytime Yahoo highway green detection for #${Integer.toHexString(bg)}", detected)
+            assertEquals(YahooBannerTheme.HIGHWAY_GREEN, detected!!.theme)
+
+            val textCrop = cropPixels(pixels, w, PixelBounds(30, 0, w, 16))
+            val prepared = NavVisualBannerDetector.prepareBannerTextForOcr(textCrop, w - 30, 16)
+            assertNotNull(prepared)
+            assertEquals(0xFFFFFFFF.toInt(), prepared!!.pixels[0])
+            assertTrue(prepared.pixels.any { it == 0xFF000000.toInt() })
+        }
+    }
 }

@@ -681,6 +681,8 @@ class NavVisualScreenAnalyzer(
 
     private fun buildClusterArrowIcon(pixels: IntArray, width: Int, height: Int): Bitmap? {
         if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        var bgMinSum = 0L
+        var bgCount = 0
         var minX = width
         var minY = height
         var maxX = -1
@@ -688,7 +690,14 @@ class NavVisualScreenAnalyzer(
         for (y in 0 until height) {
             val rowOffset = y * width
             for (x in 0 until width) {
-                if (NavVisualBannerDetector.isBannerWhite(pixels[rowOffset + x])) {
+                val px = pixels[rowOffset + x]
+                if (NavVisualBannerDetector.isAnyBannerBackground(px)) {
+                    val r = (px ushr 16) and 0xFF
+                    val g = (px ushr 8) and 0xFF
+                    val b = px and 0xFF
+                    bgMinSum += minOf(r, g, b)
+                    bgCount++
+                } else if (NavVisualBannerDetector.isBannerWhite(px)) {
                     if (x < minX) minX = x
                     if (x > maxX) maxX = x
                     if (y < minY) minY = y
@@ -697,6 +706,10 @@ class NavVisualScreenAnalyzer(
             }
         }
         if (maxX < minX || maxY < minY) return null
+
+        val bgAvgMin = if (bgCount > 0) (bgMinSum / bgCount).toInt() else 0
+        val alphaFloor = maxOf(85, (bgAvgMin + 15).coerceAtMost(155))
+        val alphaSpan = (215 - alphaFloor).coerceAtLeast(1)
 
         val expMinX = (minX - 1).coerceAtLeast(0)
         val expMinY = (minY - 1).coerceAtLeast(0)
@@ -711,15 +724,19 @@ class NavVisualScreenAnalyzer(
             val dstOffset = ry * tw
             for (rx in 0 until tw) {
                 val px = pixels[srcOffset + rx]
-                val r = (px ushr 16) and 0xFF
-                val g = (px ushr 8) and 0xFF
-                val b = px and 0xFF
-                val minC = minOf(r, g, b)
-                val alpha = ((minC - 85) * 255 / (215 - 85)).coerceIn(0, 255)
-                tightPixels[dstOffset + rx] = if (alpha > 0) {
-                    Color.argb(alpha, 255, 255, 255)
+                if (NavVisualBannerDetector.isAnyBannerBackground(px)) {
+                    tightPixels[dstOffset + rx] = Color.TRANSPARENT
                 } else {
-                    Color.TRANSPARENT
+                    val r = (px ushr 16) and 0xFF
+                    val g = (px ushr 8) and 0xFF
+                    val b = px and 0xFF
+                    val minC = minOf(r, g, b)
+                    val alpha = ((minC - alphaFloor) * 255 / alphaSpan).coerceIn(0, 255)
+                    tightPixels[dstOffset + rx] = if (alpha > 0) {
+                        Color.argb(alpha, 255, 255, 255)
+                    } else {
+                        Color.TRANSPARENT
+                    }
                 }
             }
         }

@@ -71,25 +71,31 @@ object NavVisualBannerDetector {
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF
         val b = argb and 0xFF
-        return r <= 75 && g in 50..155 && b >= 150 && (b - r) >= 95 && (b - g) >= 50
+        if (b < 150 || (b - r) < 95 || (b - g) < 50) return false
+        val isNightBlue = r <= 75 && g in 50..155
+        val isDayBlue = r in 76..135 && g in 125..185 && b >= 230 && (b - r) >= 125 && (b - g) >= 75
+        return isNightBlue || isDayBlue
     }
 
     fun isYahooLocalBlue(argb: Int): Boolean {
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF
         val b = argb and 0xFF
-        return r <= 45 && g in 25..95 && b in 100..185 && (b - r) >= 75 && (b - g) >= 40
+        return r <= 85 && g in 25..130 && b >= 100 && (b - r) >= 75 && (b - g) >= 40
     }
 
     fun isYahooHighwayGreen(argb: Int): Boolean {
         val r = (argb ushr 16) and 0xFF
         val g = (argb ushr 8) and 0xFF
         val b = argb and 0xFF
-        return r <= 45 && g in 55..135 && b <= 50 && (g - r) >= 35 && (g - b) >= 35
+        return r <= 70 && g in 55..185 && b <= 115 && (g - r) >= 35 && (g - b) >= 35
     }
 
     fun isYahooBannerBackground(argb: Int): Boolean =
         isYahooLocalBlue(argb) || isYahooHighwayGreen(argb)
+
+    fun isAnyBannerBackground(argb: Int): Boolean =
+        isGuidanceBlue(argb) || isYahooBannerBackground(argb)
 
     private fun isYahooExitBadgeBlue(argb: Int): Boolean {
         val r = (argb ushr 16) and 0xFF
@@ -1067,6 +1073,26 @@ object NavVisualBannerDetector {
 
     fun prepareBannerTextForOcr(pixels: IntArray, width: Int, height: Int): OcrPreparedImage? {
         if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+        var bgMinSum = 0L
+        var bgCount = 0
+        for (y in 0 until height) {
+            val rowOffset = y * width
+            for (x in 0 until width) {
+                val px = pixels[rowOffset + x]
+                if (isAnyBannerBackground(px)) {
+                    val r = (px ushr 16) and 0xFF
+                    val g = (px ushr 8) and 0xFF
+                    val b = px and 0xFF
+                    bgMinSum += minOf(r, g, b)
+                    bgCount++
+                }
+            }
+        }
+        val bgAvgMin = if (bgCount > 0) (bgMinSum / bgCount).toInt() else 0
+        val lowW = maxOf(80, (bgAvgMin + 12).coerceAtMost(150))
+        val fgMinW = maxOf(130, (lowW + 30).coerceAtMost(180))
+        val wSpan = (210 - lowW).coerceAtLeast(1)
+
         var minX = width
         var minY = height
         var maxX = -1
@@ -1077,10 +1103,11 @@ object NavVisualBannerDetector {
             val rowOffset = y * width
             for (x in 0 until width) {
                 val px = pixels[rowOffset + x]
+                if (isAnyBannerBackground(px)) continue
                 val r = (px ushr 16) and 0xFF
                 val g = (px ushr 8) and 0xFF
                 val b = px and 0xFF
-                if (minOf(r, g, b) >= 130) {
+                if (minOf(r, g, b) >= fgMinW) {
                     fgCount++
                     if (x < minX) minX = x
                     if (x > maxX) maxX = x
@@ -1110,14 +1137,18 @@ object NavVisualBannerDetector {
             val dstRowOffset = (padY + cy) * outW + padX
             for (cx in 0 until cropW) {
                 val px = pixels[srcRowOffset + cx]
-                val r = (px ushr 16) and 0xFF
-                val g = (px ushr 8) and 0xFF
-                val b = px and 0xFF
-                val w = minOf(r, g, b)
-                val gray = when {
-                    w <= 80 -> 255
-                    w >= 210 -> 0
-                    else -> 255 - ((w - 80) * 255) / 130
+                val gray = if (isAnyBannerBackground(px)) {
+                    255
+                } else {
+                    val r = (px ushr 16) and 0xFF
+                    val g = (px ushr 8) and 0xFF
+                    val b = px and 0xFF
+                    val w = minOf(r, g, b)
+                    when {
+                        w <= lowW -> 255
+                        w >= 210 -> 0
+                        else -> 255 - ((w - lowW) * 255) / wSpan
+                    }
                 }
                 out[dstRowOffset + cx] = 0xFF000000.toInt() or (gray shl 16) or (gray shl 8) or gray
             }

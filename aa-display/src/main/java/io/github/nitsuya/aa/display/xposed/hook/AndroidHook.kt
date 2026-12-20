@@ -10,6 +10,8 @@ import android.view.Display
 import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.IsSystemEnv
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.PowerPressAction
+import io.github.nitsuya.aa.display.util.PowerPressPolicy
 import io.github.nitsuya.aa.display.util.ProjectionCompatibility
 import io.github.nitsuya.aa.display.util.DisplayCreationNames
 import io.github.nitsuya.aa.display.xposed.BridgeService
@@ -21,6 +23,7 @@ import io.github.nitsuya.aa.display.xposed.getObject
 import io.github.nitsuya.aa.display.xposed.getObjectAs
 import io.github.nitsuya.aa.display.xposed.invokeMethod
 import io.github.nitsuya.aa.display.xposed.log
+import io.github.nitsuya.aa.display.xposed.util.Instances
 import io.github.qauxv.util.Initiator
 import java.util.Collections
 import java.lang.reflect.Method
@@ -31,6 +34,10 @@ object AndroidHook : BaseHook() {
     override val tagName: String = "AAD_AndroidHook"
 
     private var runtimeContext: XposedRuntimeContext? = null
+
+    fun loadSystemClass(className: String): Class<*>? =
+        runtimeContext?.let { runCatching { it.loadClass(className) }.getOrNull() }
+            ?: runCatching { Initiator.getHostClassLoader()?.loadClass(className) }.getOrNull()
 
     override fun init(ctx: XposedRuntimeContext) {
         runtimeContext = ctx
@@ -185,6 +192,14 @@ object AndroidHook : BaseHook() {
     object Power {
         private var hookPower: ManagedHookHandle? = null
 
+        private fun resolveBeganFromNonInteractive(pwm: Any?): Boolean {
+            val fromDetector = runCatching {
+                pwm?.getObject("mSingleKeyGestureDetector")
+                    ?.invokeMethod("beganFromNonInteractive") as? Boolean
+            }.getOrNull()
+            return fromDetector ?: !runCatching { Instances.powerManager.isInteractive }.getOrDefault(true)
+        }
+
         fun hook() {
             unHook()
             val ctx = runtimeContext
@@ -194,22 +209,28 @@ object AndroidHook : BaseHook() {
                     name == "powerPress" && parameterCount >= 2
                 }
                 log(tagName, "Found ${methods.size} powerPress methods")
-                val method = methods.firstOrNull()
+                val method = methods.firstOrNull { it.parameterCount == 3 }
+                    ?: methods.firstOrNull()
                     ?: throw NoSuchMethodException("No powerPress method found in PhoneWindowManager")
                 log(tagName, "Hooking powerPress: params=${method.parameterTypes.map { it.simpleName }}")
                 ctx.hookBefore(method) { param ->
-                    val count = if (param.args.size > 1) param.args[1] else "?"
-                    val beganFromNonInteractive = if (param.args.size > 2) param.args[2] as? Boolean ?: false else false
-                    log(tagName, "powerPress intercepted: count=$count, beganFromNonInteractive=$beganFromNonInteractive")
-                    if (!beganFromNonInteractive) {
-                        val success = CoreManagerService.toggleDisplayPowerSync()
-                        if (success) {
-                            param.returnEarly(null)
-                        } else {
-                            log(tagName, "SurfaceControl failed, falling through to system default")
+                    val event = PowerPressPolicy.parsePowerPressArgs(param.args.toTypedArray()) {
+                        resolveBeganFromNonInteractive(param.thisObject)
+                    }
+                    log(tagName, "powerPress intercepted: count=${event.count}, displayId=${event.displayId}, beganFromNonInteractive=${event.beganFromNonInteractive}")
+                    when (PowerPressPolicy.decideAction(event)) {
+                        PowerPressAction.PASS_THROUGH -> Unit
+                        PowerPressAction.ENSURE_DISPLAY_ON_AND_PASS_THROUGH -> {
+                            CoreManagerService.setDisplayPowerSync(true)
                         }
-                    } else {
-                        CoreManagerService.toggleDisplayPowerSync()
+                        PowerPressAction.TOGGLE_AND_CONSUME_IF_SUCCEEDED -> {
+                            val success = CoreManagerService.toggleDisplayPowerSync()
+                            if (success) {
+                                param.returnEarly(null)
+                            } else {
+                                log(tagName, "Display power off failed, falling through to system default")
+                            }
+                        }
                     }
                 }
             }.onFailure {

@@ -6,11 +6,17 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
 import android.graphics.PixelFormat
+import android.os.Binder
 import android.os.CountDownTimer
+import android.os.Handler
+import android.os.Looper
 import android.os.PowerManager
 import android.os.ServiceManager
 import android.provider.Settings
 import android.view.*
+import java.lang.reflect.Modifier
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import androidx.core.view.ViewCompat
 import androidx.core.view.allViews
 import androidx.core.view.updateLayoutParams
@@ -23,6 +29,7 @@ import io.github.nitsuya.aa.display.ui.aa.AaVirtualDisplayAdapter
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.AcquiredResource
+import io.github.nitsuya.aa.display.util.PowerPressPolicy
 import io.github.nitsuya.aa.display.util.tryOrNull
 import io.github.nitsuya.aa.display.xposed.CoreManagerService
 import io.github.nitsuya.aa.display.xposed.TipUtil
@@ -63,7 +70,11 @@ class DisplayWindow(
 
     private var mAaDisconnectType = AA_DISCONNECT_DELAY_EXIT_TYPE
 
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val displayPowerLock = Any()
+
     private var mDisplayRatio = 1f
+    @Volatile
     private var mDisplayPower = true
 
     private var mDestroyJob: Job? = null
@@ -436,7 +447,66 @@ class DisplayWindow(
         }
     }
 
-    // --- Display Token Resolution (Android 17 compatible) ---
+    // --- Display Token Resolution (Android 12-17 compatible) ---
+
+    private fun resolvePhysicalDisplayTokenFromClass(
+        targetClass: Class<*>,
+        sourceLabel: String,
+    ): android.os.IBinder? {
+        return runCatching {
+            val getPhysicalDisplayIds = targetClass.declaredMethods.firstOrNull {
+                it.name == "getPhysicalDisplayIds" &&
+                    Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 0 &&
+                    it.returnType == LongArray::class.java
+            }?.also { it.isAccessible = true }
+            val getPhysicalDisplayToken = targetClass.declaredMethods.firstOrNull {
+                it.name == "getPhysicalDisplayToken" &&
+                    Modifier.isStatic(it.modifiers) &&
+                    it.parameterCount == 1 &&
+                    it.parameterTypes[0] == java.lang.Long.TYPE &&
+                    android.os.IBinder::class.java.isAssignableFrom(it.returnType)
+            }?.also { it.isAccessible = true }
+
+            if (getPhysicalDisplayIds == null || getPhysicalDisplayToken == null) {
+                log(TAG, "$sourceLabel: physical display token methods not found")
+                return null
+            }
+
+            val ids = getPhysicalDisplayIds.invoke(null) as? LongArray ?: return null
+            if (ids.isEmpty()) {
+                log(TAG, "$sourceLabel: physicalDisplayIds is empty")
+                return null
+            }
+            val defaultPhysicalId = resolveDefaultPhysicalDisplayId()
+            val orderedIds = PowerPressPolicy.orderPhysicalDisplayIds(ids, defaultPhysicalId)
+            log(TAG, "$sourceLabel: physicalDisplayIds=${ids.joinToString()}, default=$defaultPhysicalId")
+
+            for (id in orderedIds) {
+                val token = getPhysicalDisplayToken.invoke(null, id) as? android.os.IBinder
+                if (token != null) {
+                    log(TAG, "$sourceLabel: token resolved for physicalId=$id")
+                    return token
+                }
+            }
+            null
+        }.onFailure {
+            log(TAG, "$sourceLabel token resolution failed: ${it.javaClass.simpleName}: ${it.message}")
+        }.getOrNull()
+    }
+
+    private fun resolveDisplayTokenViaDisplayControl(): android.os.IBinder? {
+        val displayControlClass = AndroidHook.loadSystemClass("com.android.server.display.DisplayControl")
+        if (displayControlClass == null) {
+            log(TAG, "DisplayControl class not found in system_server classloader")
+            return null
+        }
+        return resolvePhysicalDisplayTokenFromClass(displayControlClass, "DisplayControl")
+    }
+
+    private fun resolveDisplayTokenViaSurfaceControlPhysical(): android.os.IBinder? {
+        return resolvePhysicalDisplayTokenFromClass(SurfaceControl::class.java, "SurfaceControl")
+    }
 
     private fun resolveLegacySurfaceControlToken(): android.os.IBinder? {
         return runCatching {
@@ -460,12 +530,13 @@ class DisplayWindow(
             val asInterface = stubClass.getDeclaredMethod("asInterface", android.os.IBinder::class.java)
             val composer = asInterface.invoke(null, sfBinder)
 
-            // Dump all ISurfaceComposer methods for diagnostics
-            val methods = composer.javaClass.methods.joinToString("\n") { m ->
-                "  ${m.name}(${m.parameterTypes.joinToString { it.simpleName }}) -> ${m.returnType.simpleName}"
+            if (AADisplayLogger.enabled) {
+                val methods = composer.javaClass.methods.joinToString("\n") { m ->
+                    "  ${m.name}(${m.parameterTypes.joinToString { it.simpleName }}) -> ${m.returnType.simpleName}"
+                }
+                log(TAG, "ISurfaceComposer methods:\n$methods")
+                AADisplayLogger.log(TAG, "ISurfaceComposer methods:\n$methods")
             }
-            log(TAG, "ISurfaceComposer methods:\n$methods")
-            AADisplayLogger.log(TAG, "ISurfaceComposer methods:\n$methods")
 
             val getPhysicalDisplayIds = composer.javaClass.methods.firstOrNull {
                 it.name == "getPhysicalDisplayIds" &&
@@ -494,11 +565,7 @@ class DisplayWindow(
             val defaultPhysicalId = resolveDefaultPhysicalDisplayId()
             log(TAG, "defaultPhysicalId=$defaultPhysicalId")
 
-            val orderedIds = if (defaultPhysicalId != null && ids.contains(defaultPhysicalId)) {
-                longArrayOf(defaultPhysicalId) + ids.filter { it != defaultPhysicalId }
-            } else {
-                ids
-            }
+            val orderedIds = PowerPressPolicy.orderPhysicalDisplayIds(ids, defaultPhysicalId)
 
             for (id in orderedIds) {
                 val token = getPhysicalDisplayToken.invoke(composer, id) as? android.os.IBinder
@@ -537,10 +604,13 @@ class DisplayWindow(
     }
 
     private fun resolveInternalDisplayToken(): android.os.IBinder? {
-        return resolveLegacySurfaceControlToken()
+        return resolveDisplayTokenViaDisplayControl()
+            ?: resolveDisplayTokenViaSurfaceControlPhysical()
+            ?: resolveLegacySurfaceControlToken()
             ?: resolveDisplayTokenViaISurfaceComposer()
     }
 
+    @Volatile
     private var mCachedDisplayToken: android.os.IBinder? = null
 
     private fun getDisplayToken(): android.os.IBinder? {
@@ -557,49 +627,92 @@ class DisplayWindow(
 
     // --- Black Overlay Fallback ---
 
+    @Volatile
     private var mBlackoutView: View? = null
 
-    private fun showBlackoutOverlay() {
-        if (mBlackoutView != null) return
-        val view = View(mContext).apply {
-            setBackgroundColor(android.graphics.Color.BLACK)
-            isClickable = true
-            isFocusable = false
+    private fun runOnMainSync(timeoutMs: Long = 500L, action: () -> Unit): Boolean {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            action()
+            return true
         }
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-            PixelFormat.OPAQUE
-        ).apply {
-            gravity = Gravity.START or Gravity.TOP
-            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-            screenBrightness = 0f
-            buttonBrightness = 0f
+        val latch = CountDownLatch(1)
+        val posted = mainHandler.post {
+            try {
+                action()
+            } finally {
+                latch.countDown()
+            }
         }
-        runCatching {
-            Instances.windowManager.addView(view, params)
-            mBlackoutView = view
-            mDisplayPower = false
-            log(TAG, "showBlackoutOverlay: fallback active")
-        }.onFailure {
-            log(TAG, "showBlackoutOverlay failed", it)
+        if (!posted) return false
+        return runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+    }
+
+    private fun showBlackoutOverlay(): Boolean {
+        var added = false
+        val completed = runOnMainSync {
+            if (mBlackoutView != null) {
+                added = true
+                return@runOnMainSync
+            }
+            val view = View(mContext).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                isClickable = true
+                isFocusable = false
+            }
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                PixelFormat.OPAQUE
+            ).apply {
+                gravity = Gravity.START or Gravity.TOP
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                screenBrightness = 0f
+                buttonBrightness = 0f
+            }
+            runCatching {
+                Instances.windowManager.addView(view, params)
+                mBlackoutView = view
+                mDisplayPower = false
+                added = true
+                log(TAG, "showBlackoutOverlay: fallback active")
+            }.onFailure {
+                log(TAG, "showBlackoutOverlay failed", it)
+            }
         }
+        if (!completed) {
+            log(TAG, "showBlackoutOverlay: main thread dispatch timed out")
+        }
+        return added
     }
 
     private fun hideBlackoutOverlay() {
-        val view = mBlackoutView ?: return
-        runCatching {
-            Instances.windowManager.removeView(view)
-        }.onFailure {
-            log(TAG, "hideBlackoutOverlay failed", it)
+        val completed = runOnMainSync {
+            val view = mBlackoutView ?: return@runOnMainSync
+            runCatching {
+                Instances.windowManager.removeView(view)
+            }.onFailure {
+                log(TAG, "hideBlackoutOverlay failed", it)
+            }
+            mBlackoutView = null
+            mDisplayPower = true
         }
-        mBlackoutView = null
-        mDisplayPower = true
+        if (!completed) {
+            log(TAG, "hideBlackoutOverlay: main thread dispatch timed out")
+        }
+    }
+
+    private fun setSurfaceControlPowerMode(token: android.os.IBinder, mode: Int) {
+        val ident = Binder.clearCallingIdentity()
+        try {
+            SurfaceControlHidden.setDisplayPowerMode(token, mode)
+        } finally {
+            Binder.restoreCallingIdentity(ident)
+        }
     }
 
     // --- toggleDisplayPower ---
@@ -618,40 +731,43 @@ class DisplayWindow(
         // Turning ON: always succeed
         if (displayPower) {
             hideBlackoutOverlay()
-            val token = getDisplayToken()
-            if (token != null) {
-                runCatching {
-                    SurfaceControlHidden.setDisplayPowerMode(token, SurfaceControlHidden.POWER_MODE_NORMAL)
-                    log(TAG, "toggleDisplayPower: NORMAL success")
-                    AADisplayLogger.log(TAG, "toggleDisplayPower: NORMAL success")
-                }.onFailure {
-                    log(TAG, "toggleDisplayPower: setDisplayPowerMode NORMAL failed", it)
-                    AADisplayLogger.log(TAG, "toggleDisplayPower: NORMAL failed: ${it.message}")
+            synchronized(displayPowerLock) {
+                val token = getDisplayToken()
+                if (token != null) {
+                    runCatching {
+                        setSurfaceControlPowerMode(token, SurfaceControlHidden.POWER_MODE_NORMAL)
+                        log(TAG, "toggleDisplayPower: NORMAL success")
+                        AADisplayLogger.log(TAG, "toggleDisplayPower: NORMAL success")
+                    }.onFailure {
+                        log(TAG, "toggleDisplayPower: setDisplayPowerMode NORMAL failed", it)
+                        AADisplayLogger.log(TAG, "toggleDisplayPower: NORMAL failed: ${it.message}")
+                    }
                 }
+                mDisplayPower = true
             }
-            mDisplayPower = true
             return true
         }
 
         // Turning OFF: try SurfaceControl first
-        val token = getDisplayToken()
-        if (token != null) {
-            runCatching {
-                SurfaceControlHidden.setDisplayPowerMode(token, SurfaceControlHidden.POWER_MODE_OFF)
-                mDisplayPower = false
-                log(TAG, "toggleDisplayPower: OFF success via SurfaceControl")
-                AADisplayLogger.log(TAG, "toggleDisplayPower: OFF success via SurfaceControl")
-                return true
-            }.onFailure {
-                log(TAG, "toggleDisplayPower: setDisplayPowerMode OFF failed", it)
-                AADisplayLogger.log(TAG, "toggleDisplayPower: OFF failed: ${it.message}")
+        synchronized(displayPowerLock) {
+            val token = getDisplayToken()
+            if (token != null) {
+                runCatching {
+                    setSurfaceControlPowerMode(token, SurfaceControlHidden.POWER_MODE_OFF)
+                    mDisplayPower = false
+                    log(TAG, "toggleDisplayPower: OFF success via SurfaceControl")
+                    AADisplayLogger.log(TAG, "toggleDisplayPower: OFF success via SurfaceControl")
+                    return true
+                }.onFailure {
+                    log(TAG, "toggleDisplayPower: setDisplayPowerMode OFF failed", it)
+                    AADisplayLogger.log(TAG, "toggleDisplayPower: OFF failed: ${it.message}")
+                }
             }
         }
 
-        // Fallback: black overlay (only if enabled in settings)
+        // Fallback: black overlay (only if enabled in settings), marshaled to main thread
         if (mBlackOverlayFallback) {
-            showBlackoutOverlay()
-            return mBlackoutView != null
+            return showBlackoutOverlay()
         }
 
         log(TAG, "toggleDisplayPower: all methods failed, black overlay disabled")
@@ -740,6 +856,7 @@ class DisplayWindow(
 
     private fun close() {
         mChangeAlphaCountDownTimer.cancel()
+        hideBlackoutOverlay()
         hideMirror()
         hideController()
     }
