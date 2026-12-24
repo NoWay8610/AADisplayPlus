@@ -44,4 +44,28 @@
         <item>v2</item>
         <item>v1</item>
     </string-array>
+
+    <string-array name="voice_assist_target_keys">
+        <item>Android Auto</item>
+        <item>Active app in AADisplayPlus (OCR / UI)</item>
+        <item>Custom shell command</item>
+    </string-array>
+
+    <string-array name="voice_assist_target_values">
+        <item>android_auto</item>
+        <item>in_app</item>
+        <item>shell</item>
+    </string-array>
+
+    <string-array name="voice_assist_in_app_failure_keys">
+        <item>Do nothing (log only)</item>
+        <item>Show toast only</item>
+        <item>Fallback to Android Auto</item>
+    </string-array>
+
+    <string-array name="voice_assist_in_app_failure_values">
+        <item>none</item>
+        <item>toast</item>
+        <item>fallback_aa</item>
+    </string-array>
 </resources>

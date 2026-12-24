@@ -19,6 +19,8 @@ import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.service.AaActivityService
 import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.VoiceAssistTarget
+import io.github.nitsuya.aa.display.util.VoiceControlPolicy
 import io.github.nitsuya.aa.display.xposed.XposedRuntimeContext
 import io.github.nitsuya.aa.display.xposed.getIdByName
 import io.github.nitsuya.aa.display.xposed.getObjectOrNull
@@ -33,6 +35,8 @@ import org.luckypray.dexkit.query.enums.StringMatchType
 import org.luckypray.dexkit.query.matchers.MethodMatcher
 import java.lang.reflect.Constructor
 import java.lang.reflect.Method
+import java.lang.ref.WeakReference
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 object AaUiHook: AaHook() {
@@ -44,6 +48,34 @@ object AaUiHook: AaHook() {
     private var layoutInfoConstructor: Constructor<*>? = null
     private var autoOpenLauncher: AutoOpenLauncher? = null
     private val autoOpenGeneration = AtomicInteger(0)
+    @Volatile
+    private var assistantIconRef: WeakReference<View>? = null
+    private val bypassAssistantHook = AtomicBoolean(false)
+
+    fun triggerAssistantIconClick(): Boolean {
+        val view = assistantIconRef?.get() ?: return false
+        if (!view.isAttachedToWindow) {
+            log(tagName, "AaUiHook: assistantIcon detached, cannot trigger click")
+            return false
+        }
+        return view.post {
+            bypassAssistantHook.set(true)
+            try {
+                val oriListener = view.getTag(R.id.ori_click_listener) as? View.OnClickListener
+                if (oriListener != null) {
+                    oriListener.onClick(view)
+                    log(tagName, "AaUiHook: triggerAssistantIconClick invoked ori_click_listener")
+                } else {
+                    val clicked = view.performClick()
+                    log(tagName, "AaUiHook: triggerAssistantIconClick invoked performClick=$clicked")
+                }
+            } catch (e: Throwable) {
+                log(tagName, "AaUiHook: triggerAssistantIconClick failed", e)
+            } finally {
+                bypassAssistantHook.set(false)
+            }
+        }
+    }
 
     private sealed interface AutoOpenLauncher {
         val description: String
@@ -461,8 +493,6 @@ object AaUiHook: AaHook() {
     }
 
     private fun hookFacetBar(config: SharedPreferences) {
-        // VoiceAssistShell 为空 = 用 AA 默认助手；非空 = 操作栏助手图标点击改跑用户 root shell
-        val enableDefVoiceAssist = AADisplayConfig.VoiceAssistShell.get(config).isNullOrBlank()
         val closeLauncherDashboard = AADisplayConfig.CloseLauncherDashboard.get(config)
         val autoOpen = AADisplayConfig.AutoOpen.get(config)
         runtimeCtx.hookAfter(runtimeCtx.findMethod(LayoutInflater::class.java) {
@@ -559,15 +589,30 @@ object AaUiHook: AaHook() {
                     removeView(view)
                 }
                 aaFacetBar.addView(view)
-                // 重新启用操作栏语音助手软图标：VoiceAssistShell 已设 → 点击改发
-                // KEYCODE_SEARCH（→ AaMainFragment.startVoiceAssist 跑用户自定义 root
-                // shell）；未设 → 不覆盖，保留 AA 默认 Google 助手行为。
-                if (vId == resIdAssistantIconContainerId && !enableDefVoiceAssist) {
-                    view.findViewById<View>(resIdAssistantIconId)?.setOnClickFinallyListener {
-                        ctx.sendBroadcast(Intent().apply {
-                            action = AABroadcastConst.ACTION_SCREEN_CONTROL
-                            putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_SEARCH)
-                        })
+                if (vId == resIdAssistantIconContainerId) {
+                    view.findViewById<View>(resIdAssistantIconId)?.let { assistantIconView ->
+                        assistantIconRef = WeakReference(assistantIconView)
+                        val existingListener = assistantIconView
+                            .getObjectOrNull("mListenerInfo")
+                            ?.getObjectOrNull("mOnClickListener") as? View.OnClickListener
+                        if (existingListener != null && existingListener !is FinallyListener) {
+                            assistantIconView.setOnOriClickListener(existingListener)
+                        }
+                        assistantIconView.setOnClickFinallyListener {
+                            val target = VoiceControlPolicy.resolveVoiceAssistTarget(
+                                targetConfig = AADisplayConfig.VoiceAssistTarget.get(config),
+                                legacyShell = AADisplayConfig.VoiceAssistShell.get(config),
+                            )
+                            if (bypassAssistantHook.get() || target == VoiceAssistTarget.ANDROID_AUTO) {
+                                assistantIconView.performOriClick()
+                            } else {
+                                ctx.sendBroadcast(Intent().apply {
+                                    action = AABroadcastConst.ACTION_SCREEN_CONTROL
+                                    putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_SEARCH)
+                                    putExtra(AABroadcastConst.EXTRA_SOURCE, "aa_dock_assistant")
+                                })
+                            }
+                        }
                     }
                 }
                 movedTopIds.add(vId)

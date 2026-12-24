@@ -12,6 +12,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.ServiceManager
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.*
 import java.lang.reflect.Modifier
@@ -26,10 +27,13 @@ import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.WindowControllerBinding
 import io.github.nitsuya.aa.display.databinding.WindowMirrorBinding
 import io.github.nitsuya.aa.display.ui.aa.AaVirtualDisplayAdapter
+import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.AcquiredResource
+import io.github.nitsuya.aa.display.util.BlackoutMode
 import io.github.nitsuya.aa.display.util.PowerPressPolicy
+import io.github.nitsuya.aa.display.util.VoiceControlPolicy
 import io.github.nitsuya.aa.display.util.tryOrNull
 import io.github.nitsuya.aa.display.xposed.CoreManagerService
 import io.github.nitsuya.aa.display.xposed.TipUtil
@@ -55,6 +59,7 @@ class DisplayWindow(
 ): View.OnTouchListener {
     companion object {
         private const val TAG = "AADisplay_DisplayWindow"
+        private const val DOUBLE_TAP_COOLDOWN_MS = 1_000L
         const val AA_DISCONNECT_DELAY_EXIT_TYPE = 1
         const val AA_DISCONNECT_SUSPEND_TYPE = 2
     }
@@ -76,6 +81,36 @@ class DisplayWindow(
     private var mDisplayRatio = 1f
     @Volatile
     private var mDisplayPower = true
+    @Volatile
+    private var mIsDestroyed = false
+    @Volatile
+    private var lastDoubleTapElapsedMs = 0L
+
+    private val autoBlackoutRunnable = Runnable {
+        if (mIsDestroyed) return@Runnable
+        val latestConfig = CoreManagerService.reloadConfig()
+        if (!AADisplayConfig.AutoBlackoutOnConnect.get(latestConfig)) return@Runnable
+        if (!mScreenOffReplaceLockScreen || !mDisplayPower) return@Runnable
+        log(TAG, "autoBlackoutRunnable: triggering blackout")
+        toggleDisplayPower(false)
+    }
+
+    private fun scheduleAutoBlackoutIfEnabled() {
+        cancelAutoBlackout()
+        val latestConfig = CoreManagerService.reloadConfig()
+        if (!mScreenOffReplaceLockScreen || !AADisplayConfig.AutoBlackoutOnConnect.get(latestConfig)) {
+            return
+        }
+        val delayMs = VoiceControlPolicy.clampAutoBlackoutDelayMs(
+            AADisplayConfig.AutoBlackoutDelaySec.get(latestConfig),
+        )
+        log(TAG, "scheduleAutoBlackoutIfEnabled: delayMs=$delayMs")
+        mainHandler.postDelayed(autoBlackoutRunnable, delayMs)
+    }
+
+    private fun cancelAutoBlackout() {
+        mainHandler.removeCallbacks(autoBlackoutRunnable)
+    }
 
     private var mDestroyJob: Job? = null
     private var mChangeAlphaCountDownTimer = object : CountDownTimer(5000,5000){
@@ -387,6 +422,7 @@ class DisplayWindow(
     suspend fun onResume(width: Int, height: Int){
         mDisplayWidth = width
         mDisplayHeight = height
+        mIsDestroyed = false
         interactiveMonitor.init()
         mDestroyJob?.cancelAndJoin()
         updateDipslaySize()
@@ -397,15 +433,20 @@ class DisplayWindow(
             ibDisconnectType.visibility = View.VISIBLE
         }
         showController()
+        scheduleAutoBlackoutIfEnabled()
     }
 
     suspend fun onDestroyPromptly() {
+        mIsDestroyed = true
+        cancelAutoBlackout()
         interactiveMonitor.release()
         toggleDisplayPower(true)
         mDestroyJob?.cancelAndJoin()
         close()
     }
     suspend fun onDestroy(onDestroySucceed: () -> Unit) {
+        mIsDestroyed = true
+        cancelAutoBlackout()
         interactiveMonitor.release()
         toggleDisplayPower(true)
         mDestroyJob?.cancelAndJoin()
@@ -654,34 +695,61 @@ class DisplayWindow(
                 added = true
                 return@runOnMainSync
             }
+            val gestureDetector = GestureDetector(
+                mContext,
+                object : GestureDetector.SimpleOnGestureListener() {
+                    override fun onDown(e: MotionEvent): Boolean = true
+                    override fun onDoubleTap(e: MotionEvent): Boolean {
+                        onBlackoutDoubleTap()
+                        return true
+                    }
+                },
+            )
             val view = View(mContext).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
                 isClickable = true
                 isFocusable = false
+                setOnTouchListener { v, event ->
+                    val handled = gestureDetector.onTouchEvent(event)
+                    if (handled) {
+                        runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+                    }
+                    true
+                }
             }
-            val params = WindowManager.LayoutParams(
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.MATCH_PARENT,
-                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-                    or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
-                    or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                    or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
-                PixelFormat.OPAQUE
-            ).apply {
-                gravity = Gravity.START or Gravity.TOP
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                screenBrightness = 0f
-                buttonBrightness = 0f
+            val buildParams: (Int) -> WindowManager.LayoutParams = { windowType ->
+                WindowManager.LayoutParams(
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    WindowManager.LayoutParams.MATCH_PARENT,
+                    windowType,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                        or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                    PixelFormat.OPAQUE
+                ).apply {
+                    gravity = Gravity.START or Gravity.TOP
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    screenBrightness = 0f
+                    buttonBrightness = 0f
+                }
             }
-            runCatching {
-                Instances.windowManager.addView(view, params)
-                mBlackoutView = view
-                mDisplayPower = false
-                added = true
-                log(TAG, "showBlackoutOverlay: fallback active")
-            }.onFailure {
-                log(TAG, "showBlackoutOverlay failed", it)
+            val tryAddWithType: (Int, String) -> Boolean = { windowType, label ->
+                runCatching {
+                    Instances.windowManager.addView(view, buildParams(windowType))
+                    mBlackoutView = view
+                    mDisplayPower = false
+                    added = true
+                    log(TAG, "showBlackoutOverlay: active via $label")
+                    true
+                }.onFailure {
+                    log(TAG, "showBlackoutOverlay failed via $label", it)
+                }.getOrDefault(false)
+            }
+            @Suppress("DEPRECATION")
+            val primaryType = WindowManager.LayoutParams.TYPE_SYSTEM_ERROR
+            if (!tryAddWithType(primaryType, "TYPE_SYSTEM_ERROR")) {
+                tryAddWithType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, "TYPE_APPLICATION_OVERLAY")
             }
         }
         if (!completed) {
@@ -715,10 +783,42 @@ class DisplayWindow(
         }
     }
 
+    private fun onBlackoutDoubleTap() {
+        val latestConfig = CoreManagerService.reloadConfig()
+        if (!AADisplayConfig.BlackoutDoubleTapVoiceEnabled.get(latestConfig)) {
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastDoubleTapElapsedMs < DOUBLE_TAP_COOLDOWN_MS) {
+            return
+        }
+        lastDoubleTapElapsedMs = now
+        val intent = Intent(AABroadcastConst.ACTION_SCREEN_CONTROL).apply {
+            putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_SEARCH)
+            putExtra(AABroadcastConst.EXTRA_SOURCE, "blackout_double_tap")
+        }
+        log(TAG, "onBlackoutDoubleTap: forwarding KEYCODE_SEARCH to AaMainFragment")
+        val ident = Binder.clearCallingIdentity()
+        try {
+            mContext.sendBroadcast(intent)
+        } catch (e: Throwable) {
+            log(TAG, "onBlackoutDoubleTap: broadcast failed", e)
+        } finally {
+            Binder.restoreCallingIdentity(ident)
+        }
+    }
+
     // --- toggleDisplayPower ---
 
     fun toggleDisplayPower(displayPower: Boolean = !mDisplayPower): Boolean {
-        if (!mScreenOffReplaceLockScreen) {
+        val latestConfig = CoreManagerService.reloadConfig()
+        val doubleTapVoiceEnabled = AADisplayConfig.BlackoutDoubleTapVoiceEnabled.get(latestConfig)
+        val blackoutMode = VoiceControlPolicy.resolveBlackoutMode(
+            screenOffReplaceLockScreen = mScreenOffReplaceLockScreen,
+            blackOverlayFallback = mBlackOverlayFallback,
+            doubleTapVoiceEnabled = doubleTapVoiceEnabled,
+        )
+        if (blackoutMode == BlackoutMode.DISABLED) {
             runCatching {
                 Instances.powerManager.newWakeLock(
                     PowerManager.PARTIAL_WAKE_LOCK or PowerManager.ACQUIRE_CAUSES_WAKEUP,
@@ -730,6 +830,7 @@ class DisplayWindow(
 
         // Turning ON: always succeed
         if (displayPower) {
+            cancelAutoBlackout()
             hideBlackoutOverlay()
             synchronized(displayPowerLock) {
                 val token = getDisplayToken()
@@ -746,6 +847,12 @@ class DisplayWindow(
                 mDisplayPower = true
             }
             return true
+        }
+
+        // Turning OFF: force black overlay when double-tap voice trigger is enabled
+        if (blackoutMode == BlackoutMode.FORCE_BLACK_OVERLAY) {
+            log(TAG, "toggleDisplayPower: OFF forced black overlay for double-tap voice")
+            return showBlackoutOverlay()
         }
 
         // Turning OFF: try SurfaceControl first
@@ -766,7 +873,7 @@ class DisplayWindow(
         }
 
         // Fallback: black overlay (only if enabled in settings), marshaled to main thread
-        if (mBlackOverlayFallback) {
+        if (blackoutMode == BlackoutMode.SURFACE_CONTROL_WITH_OVERLAY_FALLBACK) {
             return showBlackoutOverlay()
         }
 

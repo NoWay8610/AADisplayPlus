@@ -46,6 +46,14 @@
     <string name="pref_screen_off_replace_lock_screen_summary">Recommended: power key turns off only the phone display, keeping Android Auto input working</string>
     <string name="pref_screen_off_black_overlay_fallback_title">Black Overlay Fallback</string>
     <string name="pref_screen_off_black_overlay_fallback_summary">When SurfaceControl display power fails (e.g. Android 17), use a black overlay instead. Keeps AA input working but does not truly turn off the screen.</string>
+    <string name="pref_auto_blackout_on_connect_title">Auto Black Screen on Connect</string>
+    <string name="pref_auto_blackout_on_connect_summary">Automatically dim/black out the phone screen after Android Auto connects (requires Screen Off Only).</string>
+    <string name="pref_auto_blackout_delay_sec_title">Auto Black Screen Delay (seconds)</string>
+    <string name="pref_blackout_double_tap_voice_title">Double-Tap Black Screen for Voice</string>
+    <string name="pref_blackout_double_tap_voice_summary">When enabled, forces black overlay instead of backlight OFF so double-tapping the phone screen triggers voice input.</string>
+    <string name="pref_voice_assist_target_title">Voice Input Target</string>
+    <string name="pref_voice_assist_in_app_failure_title">When In-App Mic Not Found</string>
+    <string name="toast_voice_in_app_not_found">Mic button was not found on the current screen</string>
     <string name="pref_debug_input_injection_log_title">Debug Input Injection Log</string>
     <string name="pref_debug_input_injection_log_summary">Log every touch event through the full pipeline. Enable for troubleshooting, disable for performance.</string>
     <string name="pref_export_diagnostic_log_title">Export Diagnostic Log</string>

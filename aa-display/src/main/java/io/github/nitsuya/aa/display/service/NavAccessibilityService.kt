@@ -20,7 +20,9 @@ import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.nav.NavProfileStore
 import io.github.nitsuya.aa.display.nav.NavUiNodeExtractor
 import io.github.nitsuya.aa.display.nav.NavVisualBannerDetector
+import io.github.nitsuya.aa.display.nav.UiClickableNode
 import io.github.nitsuya.aa.display.nav.UiTextNode
+import java.lang.ref.WeakReference
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 
@@ -31,6 +33,16 @@ class NavAccessibilityService : AccessibilityService() {
         private const val POLL_INTERVAL_MS = 1_000L
         private const val MAX_NODES = 150
         private const val MAX_DEPTH = 16
+        private const val MAX_INTERACTIVE_DEPTH = 40
+        private const val MAX_INTERACTIVE_VISITED = 2000
+
+        @Volatile
+        private var instanceRef: WeakReference<NavAccessibilityService>? = null
+
+        fun captureInteractiveNodes(displayId: Int): Pair<String?, List<UiClickableNode>> {
+            val service = instanceRef?.get() ?: return null to emptyList()
+            return service.collectInteractiveNodesForDisplay(displayId)
+        }
 
         fun componentName(context: Context): ComponentName {
             return ComponentName(context, NavAccessibilityService::class.java)
@@ -76,6 +88,7 @@ class NavAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        instanceRef = WeakReference(this)
         NavNotificationBus.accessibilityServiceConnected = true
         NavNotificationBus.lastAccessibilityDiag = "CONNECTED"
         startPoll()
@@ -83,6 +96,7 @@ class NavAccessibilityService : AccessibilityService() {
 
     override fun onUnbind(intent: Intent?): Boolean {
         stopPoll()
+        instanceRef = null
         NavNotificationBus.accessibilityServiceConnected = false
         NavNotificationBus.lastAccessibilityDiag = "STOPPED"
         return super.onUnbind(intent)
@@ -90,6 +104,7 @@ class NavAccessibilityService : AccessibilityService() {
 
     override fun onDestroy() {
         stopPoll()
+        instanceRef = null
         NavNotificationBus.accessibilityServiceConnected = false
         NavNotificationBus.lastAccessibilityDiag = "STOPPED"
         super.onDestroy()
@@ -324,6 +339,61 @@ class NavAccessibilityService : AccessibilityService() {
             }
         }
         return result to totalVisited
+    }
+
+    private fun collectInteractiveNodesForDisplay(displayId: Int): Pair<String?, List<UiClickableNode>> {
+        if (displayId == Display.INVALID_DISPLAY) return null to emptyList()
+        val allDisplays = runCatching { windowsOnAllDisplays }.getOrNull() ?: return null to emptyList()
+        val windowRoots = allDisplays.get(displayId)
+            ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
+            ?.mapNotNull { it.root }
+            ?: return null to emptyList()
+        val targetRoot = windowRoots.firstOrNull { root ->
+            val p = root.packageName?.toString()
+            !p.isNullOrBlank() && p !in ignoredPackages
+        } ?: return null to emptyList()
+        val pkg = targetRoot.packageName?.toString()
+
+        val result = ArrayList<UiClickableNode>(64)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.add(targetRoot to 0)
+        val rect = Rect()
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_INTERACTIVE_VISITED) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            val isVisible = node.isVisibleToUser
+            if (isVisible) {
+                val viewId = node.viewIdResourceName
+                val text = node.text?.toString()
+                val desc = node.contentDescription?.toString()
+                if (!viewId.isNullOrBlank() || !text.isNullOrBlank() || !desc.isNullOrBlank()) {
+                    node.getBoundsInScreen(rect)
+                    if (rect.width() > 0 && rect.height() > 0) {
+                        result.add(
+                            UiClickableNode(
+                                viewId = viewId,
+                                text = text,
+                                contentDescription = desc,
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom,
+                                clickable = node.isClickable,
+                            )
+                        )
+                    }
+                }
+            }
+            if (depth < MAX_INTERACTIVE_DEPTH) {
+                val childCount = node.childCount
+                for (i in 0 until childCount) {
+                    val child = node.getChild(i) ?: continue
+                    queue.add(child to (depth + 1))
+                }
+            }
+        }
+        return pkg to result
     }
 
     private fun resolvePackageVersion(packageName: String): Pair<Long?, String?> {

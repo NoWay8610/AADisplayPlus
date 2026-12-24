@@ -5,6 +5,9 @@ import android.content.*
 import android.content.res.ColorStateList
 import android.graphics.Color
 import android.graphics.SurfaceTexture
+import android.graphics.drawable.GradientDrawable
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
 import android.support.car.Car
@@ -35,12 +38,16 @@ import io.github.nitsuya.aa.display.ui.aa.MediaSessionBridge
 import io.github.nitsuya.aa.display.ui.aa.MediaUiState
 import io.github.nitsuya.aa.display.ui.aa.NavClusterDebugSnapshot
 import io.github.nitsuya.aa.display.ui.aa.NavVisualScreenAnalyzer
+import io.github.nitsuya.aa.display.ui.aa.VoiceMicTapController
 import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
 import io.github.nitsuya.aa.display.util.CarGpsPolicy
 import io.github.nitsuya.aa.display.util.MediaBarPolicy
 import io.github.nitsuya.aa.display.util.MediaBarPosition
+import io.github.nitsuya.aa.display.util.VoiceAssistTarget
+import io.github.nitsuya.aa.display.util.VoiceControlPolicy
+import io.github.nitsuya.aa.display.util.VoiceInAppFailureAction
 import java.util.Locale
 import io.github.nitsuya.aa.display.util.tryOrNull
 import io.github.nitsuya.aa.display.util.getGmsCarFirstPartyManager
@@ -87,7 +94,34 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     private var lastGpsDebugPosition: MediaBarPosition? = null
     private var carNavigationBridge: CarNavigationBridge? = null
     private var navVisualAnalyzer: NavVisualScreenAnalyzer? = null
+    private var voiceMicTapController: VoiceMicTapController? = null
     private var lastNavDebugEnabled: Boolean? = null
+    private val hudToastHandler = Handler(Looper.getMainLooper())
+    private val hideHudToastRunnable = Runnable {
+        if (isAdded) {
+            baseBinding.tvHudToast.visibility = View.GONE
+        }
+    }
+
+    private fun showHudToast(message: String, durationMs: Long = 2_500L) {
+        runMain {
+            if (!isAdded) return@runMain
+            val tv = baseBinding.tvHudToast
+            if (tv.background == null) {
+                val density = resources.displayMetrics.density
+                tv.background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 20f * density
+                    setColor(0xDD1A1A1A.toInt())
+                    setStroke((1f * density).toInt().coerceAtLeast(1), 0x44FFFFFF)
+                }
+            }
+            tv.text = message
+            tv.visibility = View.VISIBLE
+            hudToastHandler.removeCallbacks(hideHudToastRunnable)
+            hudToastHandler.postDelayed(hideHudToastRunnable, durationMs)
+        }
+    }
     private val navPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         if (key == null || key.startsWith("CarNav")) {
             runMain {
@@ -125,25 +159,72 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     }
 
     private val broadcastReceiver = object : BroadcastReceiver() {
-        val voiceAssistShell by lazy { AADisplayConfig.VoiceAssistShell.get(config) }
-        fun startVoiceAssist() {
-            voiceAssistShell?.let {
-                CoreApi.displayPower(true)
-                tryOrNull {
-                    Shell.cmd(
-                        it.let {
-                            it.replace("\${DisplayId}", (if(displayId == Display.INVALID_DISPLAY) Display.DEFAULT_DISPLAY else displayId).toString())
+        fun triggerAaVoiceAssist(source: String) {
+            runCatching {
+                requireContext().sendBroadcast(Intent(AABroadcastConst.ACTION_TRIGGER_AA_VOICE_ASSIST).apply {
+                    putExtra(AABroadcastConst.EXTRA_SOURCE, source)
+                })
+            }.onFailure {
+                Log.w(TAG, "triggerAaVoiceAssist broadcast failed", it)
+            }
+        }
+        fun startVoiceAssist(source: String = "unknown") {
+            val shellCmd = AADisplayConfig.VoiceAssistShell.get(config)
+            val target = VoiceControlPolicy.resolveVoiceAssistTarget(
+                targetConfig = AADisplayConfig.VoiceAssistTarget.get(config),
+                legacyShell = shellCmd,
+            )
+            Log.i(TAG, "startVoiceAssist: target=$target source=$source")
+            when (target) {
+                VoiceAssistTarget.ANDROID_AUTO -> {
+                    triggerAaVoiceAssist(source)
+                }
+                VoiceAssistTarget.SHELL -> {
+                    shellCmd?.let {
+                        CoreApi.displayPower(true)
+                        tryOrNull {
+                            Shell.cmd(
+                                it.replace(
+                                    "\${DisplayId}",
+                                    (if (displayId == Display.INVALID_DISPLAY) Display.DEFAULT_DISPLAY else displayId).toString(),
+                                )
+                            ).exec()
                         }
-                    ).exec()
+                    }
+                }
+                VoiceAssistTarget.IN_APP -> {
+                    val controller = voiceMicTapController ?: return
+                    // Keep phone blackout active while tapping mic inside the mirrored app
+                    controller.triggerAsync(source) { ok ->
+                        if (ok) return@triggerAsync
+                        val failureAction = VoiceControlPolicy.resolveFailureAction(
+                            AADisplayConfig.VoiceAssistInAppFailureAction.get(config),
+                        )
+                        Log.w(TAG, "startVoiceAssist IN_APP failed: action=$failureAction source=$source")
+                        when (failureAction) {
+                            VoiceInAppFailureAction.NONE -> Unit
+                            VoiceInAppFailureAction.TOAST -> {
+                                runMain {
+                                    if (isAdded) {
+                                        showHudToast(getString(R.string.toast_voice_in_app_not_found))
+                                    }
+                                }
+                            }
+                            VoiceInAppFailureAction.FALLBACK_AA -> {
+                                triggerAaVoiceAssist("in_app_fallback")
+                            }
+                        }
+                    }
                 }
             }
         }
         override fun onReceive(context: Context?, intent: Intent) {
+            val source = intent.getStringExtra(AABroadcastConst.EXTRA_SOURCE) ?: "broadcast"
             when(intent.action){
                 AABroadcastConst.ACTION_SCREEN_CONTROL -> {
                     when(val action = intent.getIntExtra(AABroadcastConst.EXTRA_ACTION, 0)){
                         KeyEvent.KEYCODE_FEATURED_APP_1 -> carManager.startCarTelecom()
-                        KeyEvent.KEYCODE_SEARCH -> startVoiceAssist()
+                        KeyEvent.KEYCODE_SEARCH -> startVoiceAssist(source)
                         KeyEvent.KEYCODE_POWER -> CoreApi.toggleDisplayPower()
                         else -> {
                             if(!isForeground){
@@ -175,7 +256,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                     when (intent.getIntExtra(AABroadcastConst.EXTRA_TYPE, 0)) {
                         0 -> {
                             when(action){
-                                KeyEvent.KEYCODE_SEARCH                /* 84*/ -> startVoiceAssist()
+                                KeyEvent.KEYCODE_SEARCH                /* 84*/ -> startVoiceAssist("steering_click")
                                 KeyEvent.KEYCODE_MEDIA_NEXT            /* 87*/,
                                 KeyEvent.KEYCODE_MEDIA_PREVIOUS        /* 88*/,
                                 KeyEvent.KEYCODE_HEADSETHOOK           /* 79*/,
@@ -187,19 +268,19 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                                 KeyEvent.KEYCODE_MEDIA_PLAY            /*126*/,
                                 KeyEvent.KEYCODE_MEDIA_PAUSE           /*127*/,
                                 KeyEvent.KEYCODE_MEDIA_RECORD          /*130*/-> CoreApi.pressKey(action)
-                                else -> CoreApi.toast(getString(R.string.toast_steering_not_set, action))
+                                else -> showHudToast(getString(R.string.toast_steering_not_set, action))
                             }
                         }
                         1 -> {
                             when(action){
-                                KeyEvent.KEYCODE_SEARCH              /* 84*/ -> startVoiceAssist()
+                                KeyEvent.KEYCODE_SEARCH              /* 84*/ -> startVoiceAssist("steering_long_click")
                                 KeyEvent.KEYCODE_MEDIA_REWIND         /* 89*/ -> CoreApi.startLauncher()
                                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD   /* 90*/ -> CoreApi.moveSecondTaskToFront()
-                                else -> CoreApi.toast(getString(R.string.toast_steering_long_press_not_set, action))
+                                else -> showHudToast(getString(R.string.toast_steering_long_press_not_set, action))
                             }
                         }
                         2 -> {
-                            CoreApi.toast(getString(R.string.toast_steering_double_click_not_set, action))
+                            showHudToast(getString(R.string.toast_steering_double_click_not_set, action))
                         }
                     }
                 }
@@ -315,8 +396,11 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         carGpsBridge = null
         carNavigationBridge?.stop()
         carNavigationBridge = null
+        hudToastHandler.removeCallbacks(hideHudToastRunnable)
         navVisualAnalyzer?.stop()
         navVisualAnalyzer = null
+        voiceMicTapController?.shutdown()
+        voiceMicTapController = null
         NavNotificationBus.targetDisplayId = Display.INVALID_DISPLAY
         CoreApi.onDestroyDisplay()
         tryOrNull {
@@ -366,6 +450,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             context = requireContext(),
             windowProvider = { AaDisplayActivityKt.currentWindow() },
             targetViewProvider = { if (isForeground && baseBinding.tvDisplay.isAvailable) baseBinding.tvDisplay else null },
+        )
+        voiceMicTapController = VoiceMicTapController(
+            displayIdProvider = { displayId },
+            virtualDisplaySizeProvider = {
+                resolvedDisplayWidth(baseBinding.tvDisplay.width) to resolvedDisplayHeight(baseBinding.tvDisplay.height)
+            },
+            visualAnalyzerProvider = { navVisualAnalyzer },
         )
     }
 
@@ -434,7 +525,8 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         if (relayEnabled || captureEnabled) {
             navVisualAnalyzer?.start()
         } else {
-            navVisualAnalyzer?.stop()
+            hudToastHandler.removeCallbacks(hideHudToastRunnable)
+        navVisualAnalyzer?.stop()
         }
     }
 

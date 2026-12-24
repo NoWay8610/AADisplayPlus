@@ -46,6 +46,14 @@
     <string name="pref_screen_off_replace_lock_screen_summary">推奨: 電源ボタンで端末画面のみを消灯し、Android Auto の操作を維持します</string>
     <string name="pref_screen_off_black_overlay_fallback_title">黒オーバーレイによる代替</string>
     <string name="pref_screen_off_black_overlay_fallback_summary">SurfaceControl による画面消灯に失敗する場合（Android 17 など）、代わりに黒画面を重ねます。AA の操作は維持されますが画面自体は消灯しません。</string>
+    <string name="pref_auto_blackout_on_connect_title">AA 接続後に自動で黒画面にする</string>
+    <string name="pref_auto_blackout_on_connect_summary">Android Auto 接続後に指定秒数待ってから自動でスマホを黒画面にします（「画面消灯のみ」有効時）。</string>
+    <string name="pref_auto_blackout_delay_sec_title">自動黒画面までの待機時間（秒）</string>
+    <string name="pref_blackout_double_tap_voice_title">黒画面ダブルタップで音声入力</string>
+    <string name="pref_blackout_double_tap_voice_summary">有効時はバックライト OFF ではなく強制的に黒画面オーバーレイを使用し、画面のダブルタップを Voice キー代替にします。</string>
+    <string name="pref_voice_assist_target_title">音声入力指示の送り先</string>
+    <string name="pref_voice_assist_in_app_failure_title">アプリ内マイク検出失敗時の動作</string>
+    <string name="toast_voice_in_app_not_found">現在の画面でマイクボタンが見つかりませんでした</string>
     <string name="pref_debug_input_injection_log_title">入力インジェクションのデバッグログ</string>
     <string name="pref_debug_input_injection_log_summary">すべてのタッチイベントの処理経路を記録します。調査時のみ有効にし、通常はパフォーマンスのため無効にしてください。</string>
     <string name="pref_export_diagnostic_log_title">診断ログをエクスポート</string>

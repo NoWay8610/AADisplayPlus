@@ -56,6 +56,12 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
                 cachedConfig = it
             }
 
+        fun reloadConfig(): SharedPreferences? {
+            configProvider.reload()
+            cachedConfig = null
+            return config
+        }
+
         private var mDisplayWindow: DisplayWindow? = null
         private val projectionOwner = ProjectionOwner<AaVirtualDisplayAdapter>()
         private var mAaVirtualDisplayAdapter: AaVirtualDisplayAdapter?
