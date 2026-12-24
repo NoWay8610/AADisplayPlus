@@ -35,6 +35,8 @@ import io.github.nitsuya.aa.display.service.NavAccessibilityService
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
+import io.github.nitsuya.aa.display.util.VoiceAssistTarget
+import io.github.nitsuya.aa.display.util.VoiceControlPolicy
 import io.github.nitsuya.template.bases.runIO
 import io.github.nitsuya.template.bases.runMain
 import java.text.SimpleDateFormat
@@ -314,9 +316,22 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                 }
                 true
             }
+            findPreference<Preference>(AADisplayConfig.AutoBlackoutOnConnect.key)?.setOnPreferenceChangeListener { _, newValue ->
+                updateVoiceAndBlackoutPreferences(autoBlackoutOverride = (newValue == true))
+                true
+            }
+            findPreference<Preference>(AADisplayConfig.VoiceAssistTarget.key)?.setOnPreferenceChangeListener { _, newValue ->
+                updateVoiceAndBlackoutPreferences(voiceTargetOverride = newValue as? String)
+                true
+            }
+            findPreference<Preference>(AADisplayConfig.BlackoutDoubleTapVoiceEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
+                updateVoiceAndBlackoutPreferences(doubleTapOverride = (newValue == true))
+                true
+            }
             updateNotificationAccessSummary()
             updateAccessibilityAccessSummary()
             updateCustomBitmapPreferences()
+            updateVoiceAndBlackoutPreferences()
         }
 
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -335,6 +350,32 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             updateNotificationAccessSummary()
             updateAccessibilityAccessSummary()
             updateCustomBitmapPreferences()
+            updateVoiceAndBlackoutPreferences()
+        }
+
+        private fun updateVoiceAndBlackoutPreferences(
+            autoBlackoutOverride: Boolean? = null,
+            voiceTargetOverride: String? = null,
+            doubleTapOverride: Boolean? = null,
+        ) {
+            val prefs = preferenceManager.sharedPreferences
+            val autoBlackout = autoBlackoutOverride ?: AADisplayConfig.AutoBlackoutOnConnect.get(prefs)
+            val doubleTap = doubleTapOverride ?: AADisplayConfig.BlackoutDoubleTapVoiceEnabled.get(prefs)
+            val resolvedTarget = VoiceControlPolicy.resolveVoiceAssistTarget(
+                targetConfig = voiceTargetOverride ?: AADisplayConfig.VoiceAssistTarget.get(prefs),
+                legacyShell = AADisplayConfig.VoiceAssistShell.get(prefs),
+            )
+            findPreference<Preference>(AADisplayConfig.AutoBlackoutDelaySec.key)?.isEnabled = autoBlackout
+            findPreference<Preference>(AADisplayConfig.ScreenOffBlackOverlayFallback.key)?.isEnabled = !doubleTap
+            findPreference<Preference>(AADisplayConfig.VoiceAssistInAppFailureAction.key)?.isEnabled =
+                (resolvedTarget == VoiceAssistTarget.IN_APP)
+            findPreference<Preference>(AADisplayConfig.VoiceAssistShell.key)?.isEnabled =
+                (resolvedTarget == VoiceAssistTarget.SHELL)
+            findPreference<androidx.preference.ListPreference>(AADisplayConfig.VoiceAssistTarget.key)?.let { listPref ->
+                if (voiceTargetOverride == null && listPref.value != resolvedTarget.configValue) {
+                    listPref.value = resolvedTarget.configValue
+                }
+            }
         }
 
         private fun updateNotificationAccessSummary() {

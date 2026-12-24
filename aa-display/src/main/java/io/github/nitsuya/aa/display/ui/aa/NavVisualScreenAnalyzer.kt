@@ -29,6 +29,7 @@ import io.github.nitsuya.aa.display.nav.NavNotificationParser
 import io.github.nitsuya.aa.display.nav.NavNotificationSnapshot
 import io.github.nitsuya.aa.display.nav.NavVisualBannerDetector
 import io.github.nitsuya.aa.display.nav.NormalizedRect
+import io.github.nitsuya.aa.display.nav.OcrTextBox
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -135,6 +136,85 @@ class NavVisualScreenAnalyzer(
         inFlight.set(false)
         if (prevPkg != null) {
             NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+        }
+    }
+
+    fun captureSingleFrame(onResult: (Bitmap?, Int, Int) -> Unit) {
+        val window = windowProvider()
+        val view = targetViewProvider()
+        if (window == null || view == null || !view.isAttachedToWindow || view.width <= 0 || view.height <= 0) {
+            onResult(null, 0, 0)
+            return
+        }
+        val handler = ensureCopyHandler()
+        val loc = IntArray(2)
+        view.getLocationInWindow(loc)
+        val srcRect = Rect(loc[0], loc[1], loc[0] + view.width, loc[1] + view.height)
+        val capW = minOf(MAX_CAPTURE_WIDTH, view.width).coerceAtLeast(1)
+        val capH = (view.height.toFloat() * capW.toFloat() / view.width.toFloat()).roundToInt().coerceAtLeast(1)
+        val bmp = Bitmap.createBitmap(capW, capH, Bitmap.Config.ARGB_8888)
+        runCatching {
+            PixelCopy.request(
+                window,
+                srcRect,
+                bmp,
+                { copyResult ->
+                    if (copyResult == PixelCopy.SUCCESS) {
+                        onResult(bmp, capW, capH)
+                    } else {
+                        bmp.recycle()
+                        onResult(null, 0, 0)
+                    }
+                },
+                handler,
+            )
+        }.onFailure { e ->
+            Log.w(TAG, "captureSingleFrame PixelCopy failed", e)
+            if (!bmp.isRecycled) bmp.recycle()
+            onResult(null, 0, 0)
+        }
+    }
+
+    fun recognizeTextBoxes(bitmap: Bitmap): List<OcrTextBox> {
+        if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) return emptyList()
+        return runCatching {
+            val image = InputImage.fromBitmap(bitmap, 0)
+            val task = getOrCreateRecognizer().process(image)
+            val result = Tasks.await(task, OCR_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            val boxes = ArrayList<OcrTextBox>()
+            for (block in result.textBlocks) {
+                for (line in block.lines) {
+                    val rect = line.boundingBox ?: continue
+                    val lineText = line.text.trim()
+                    if (lineText.isEmpty()) continue
+                    boxes.add(
+                        OcrTextBox(
+                            text = lineText,
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom,
+                        )
+                    )
+                }
+            }
+            boxes
+        }.getOrElse { e ->
+            Log.w(TAG, "recognizeTextBoxes failed", e)
+            emptyList()
+        }
+    }
+
+    private fun ensureCopyHandler(): Handler {
+        synchronized(lock) {
+            val existing = copyHandler
+            if (existing != null && copyThread?.isAlive == true) return existing
+            val thread = HandlerThread("NavPixelCopy").apply {
+                isDaemon = true
+                start()
+            }
+            copyThread = thread
+            return Handler(thread.looper).also { copyHandler = it }
         }
     }
 

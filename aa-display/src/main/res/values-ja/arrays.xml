@@ -21,4 +21,16 @@
         <item>v2（新方式・一部実車向け）</item>
         <item>v1（従来方式・DHU / 旧車載器向け）</item>
     </string-array>
+
+    <string-array name="voice_assist_target_keys">
+        <item>Android Auto へ渡す</item>
+        <item>AADisplayPlus 内で起動中アプリへ渡す（OCR / UI）</item>
+        <item>カスタムシェルコマンド</item>
+    </string-array>
+
+    <string-array name="voice_assist_in_app_failure_keys">
+        <item>何もしない（ログ出力のみ）</item>
+        <item>トースト通知のみ</item>
+        <item>Android Auto 標準へフォールバック</item>
+    </string-array>
 </resources>

@@ -41,6 +41,46 @@
             app:summary="@string/pref_screen_off_black_overlay_fallback_summary"
             app:iconSpaceReserved="false"/>
 
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="AutoBlackoutOnConnect"
+            app:title="@string/pref_auto_blackout_on_connect_title"
+            app:summary="@string/pref_auto_blackout_on_connect_summary"
+            app:iconSpaceReserved="false"/>
+
+        <EditTextPreference
+            android:inputType="number"
+            app:defaultValue="3"
+            app:key="AutoBlackoutDelaySec"
+            app:title="@string/pref_auto_blackout_delay_sec_title"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="BlackoutDoubleTapVoiceEnabled"
+            app:title="@string/pref_blackout_double_tap_voice_title"
+            app:summary="@string/pref_blackout_double_tap_voice_summary"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="VoiceAssistTarget"
+            app:defaultValue="android_auto"
+            app:title="@string/pref_voice_assist_target_title"
+            app:entries="@array/voice_assist_target_keys"
+            app:entryValues="@array/voice_assist_target_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="VoiceAssistInAppFailureAction"
+            app:defaultValue="toast"
+            app:title="@string/pref_voice_assist_in_app_failure_title"
+            app:entries="@array/voice_assist_in_app_failure_keys"
+            app:entryValues="@array/voice_assist_in_app_failure_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
         <ListPreference
             app:key="DisplayImePolicy"
             app:defaultValue="0"

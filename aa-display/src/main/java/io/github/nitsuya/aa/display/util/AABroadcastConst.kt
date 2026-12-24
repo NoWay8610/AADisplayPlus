@@ -4,7 +4,9 @@ interface AABroadcastConst {
     companion object {
         val ACTION_SCREEN_CONTROL = "aa.display.action.SCREEN_CONTROL"
         val ACTION_STEERING_WHEEL_CONTROL = "aa.display.action.STEERING_WHEEL_CONTROL"
+        val ACTION_TRIGGER_AA_VOICE_ASSIST = "aa.display.action.TRIGGER_AA_VOICE_ASSIST"
         val EXTRA_ACTION = "aa.display.extra.ACTION"
         val EXTRA_TYPE = "aa.display.extra.TYPE"
+        val EXTRA_SOURCE = "aa.display.extra.SOURCE"
     }
 }
