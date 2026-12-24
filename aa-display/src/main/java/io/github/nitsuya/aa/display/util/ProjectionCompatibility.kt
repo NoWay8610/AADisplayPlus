@@ -35,6 +35,9 @@ internal object ProjectionCompatibility {
     fun allowProjectionLaunch(original: Any?, activeDisplay: Int, requestedDisplay: Int?): Boolean =
         original == false && activeDisplay > 0 && requestedDisplay == activeDisplay
 
+    fun allowProjectionLaunch(original: Any?, activeDisplays: Collection<Int>, requestedDisplay: Int?): Boolean =
+        original == false && requestedDisplay != null && requestedDisplay > 0 && activeDisplays.contains(requestedDisplay)
+
     // Android KeyEvent constants, kept here so the capability decision is JVM-testable.
     fun needsNavigationTouchMode(sdk: Int, keyCode: Int, displayId: Int): Boolean =
         sdk >= 34 && displayId > 0 && when (keyCode) { 19, 20, 21, 22, 23, 61, 66 -> true; else -> false }

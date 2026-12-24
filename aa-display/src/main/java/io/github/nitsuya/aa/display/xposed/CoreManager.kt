@@ -150,6 +150,39 @@ object CoreManager : ICoreManager, DeathRecipient {
         return runCatching { getService()?.setDisplayImePolicy(imePolicy) ?: false }.getOrDefault(false)
     }
 
+    override fun onCreateSecondaryDisplay(width: Int, height: Int, densityDpi: Int, listener: IVirtualDisplayCreatedListener) {
+        getService()?.onCreateSecondaryDisplay(width, height, densityDpi, listener)
+    }
+
+    override fun setSecondaryDisplaySurface(surface: Surface?) {
+        getService()?.setSecondaryDisplaySurface(surface)
+    }
+
+    override fun onDestroySecondaryDisplay() {
+        getService()?.onDestroySecondaryDisplay()
+    }
+
+    override fun touchOnDisplay(displayId: Int, motionEvent: MotionEvent) {
+        val svc = getService()
+        if (svc == null) {
+            Log.e(TAG, "CoreManager.touchOnDisplay: service is null")
+            return
+        }
+        svc.touchOnDisplay(displayId, motionEvent)
+    }
+
+    override fun pressKeyOnDisplay(displayId: Int, action: Int) {
+        getService()?.pressKeyOnDisplay(displayId, action)
+    }
+
+    override fun startActivityOnDisplay(displayId: Int, packageName: String, userId: Int) {
+        getService()?.startActivityOnDisplay(displayId, packageName, userId)
+    }
+
+    override fun moveOrStartPackageOnDisplay(displayId: Int, packageName: String, userId: Int) {
+        getService()?.moveOrStartPackageOnDisplay(displayId, packageName, userId)
+    }
+
     private fun getService(): ICoreManager? {
         if (service != null) return service
         val pm = ServiceManager.getService("package")

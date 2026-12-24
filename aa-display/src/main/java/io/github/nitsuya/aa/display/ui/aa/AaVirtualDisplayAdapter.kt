@@ -50,6 +50,7 @@ class AaVirtualDisplayAdapter(
     , private val config: SharedPreferences?
     , private val onReady: (suspend AaVirtualDisplayAdapter.(it:AaVirtualDisplayAdapter) -> Unit)
     , private val onFailure: (AaVirtualDisplayAdapter) -> Unit
+    , private val isSecondary: Boolean = false
 ) {
     companion object {
         const val TAG = "AADisplay_AaVirtualDisplayAdapter"
@@ -142,7 +143,24 @@ class AaVirtualDisplayAdapter(
 
     fun initialize() {
         check(Looper.myLooper() == Looper.getMainLooper())
-        if (lifecycle.destroyed || serviceBinding.attempted) return
+        if (lifecycle.destroyed) return
+        if (isSecondary) {
+            if (!lifecycle.beginPreparation()) return
+            runMain {
+                if (lifecycle.destroyed) return@runMain
+                runCatching {
+                    onReady(this@AaVirtualDisplayAdapter)
+                }.onFailure {
+                    log(TAG, "secondary display preparation failed", it)
+                    if (!isReady) {
+                        onFailure(this@AaVirtualDisplayAdapter)
+                        onDestroy()
+                    }
+                }
+            }
+            return
+        }
+        if (serviceBinding.attempted) return
         val bound = runCatching {
             serviceBinding.bind { context.bindService(Intent(ShellManagerService::class.java.name).apply {
                 setPackage(BuildConfig.APPLICATION_ID)
@@ -167,7 +185,11 @@ class AaVirtualDisplayAdapter(
         check(Looper.myLooper() == Looper.getMainLooper())
         if (lifecycle.destroyed || lifecycle.coreReady) return
         val indent = Binder.clearCallingIdentity()
-        val displayName = "AADisplay-${System.currentTimeMillis()}"
+        val displayName = if (isSecondary) {
+            "AADisplay-S1-${System.currentTimeMillis()}"
+        } else {
+            "AADisplay-${System.currentTimeMillis()}"
+        }
         try {
             val flags = (DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
                 or DisplayManager.VIRTUAL_DISPLAY_FLAG_SECURE
@@ -227,17 +249,19 @@ class AaVirtualDisplayAdapter(
             )
             forceViewAdded = true
         }.onFailure { log(TAG, "auxiliary projection view unavailable; core display remains usable", it) }
-        runCatching {
-            Instances.iActivityTaskManager.registerTaskStackListener(mTaskStackListener)
-            listenerRegistered = true
-        }.onFailure { log(TAG, "task tracking unavailable", it) }
-        // When virtual display is created, launch default package first (if configured)
-        runCatching { if(mLauncherPackage != null) {
-            startDefaultPackage()
-        } else {
-            // If no default package is configured, launch Home package as fallback
-            startHomeLauncher()
-        } }.onFailure { log(TAG, "initial launcher unavailable", it) }
+        if (!isSecondary) {
+            runCatching {
+                Instances.iActivityTaskManager.registerTaskStackListener(mTaskStackListener)
+                listenerRegistered = true
+            }.onFailure { log(TAG, "task tracking unavailable", it) }
+            // When virtual display is created, launch default package first (if configured)
+            runCatching { if(mLauncherPackage != null) {
+                startDefaultPackage()
+            } else {
+                // If no default package is configured, launch Home package as fallback
+                startHomeLauncher()
+            } }.onFailure { log(TAG, "initial launcher unavailable", it) }
+        }
         if (lifecycle.takeReadyNotification()) onVirtualDisplayCreated(mDisplayId)
     }
 
@@ -603,6 +627,39 @@ class AaVirtualDisplayAdapter(
           log(TAG, "startActivity error:", e)
           return false
       }
+    }
+
+    fun moveOrStartPackage(packageName: String, userId: Int = 0, searchDisplayIds: Collection<Int> = emptyList()): Boolean {
+        if (mDisplayId <= Display.DEFAULT_DISPLAY || packageName.isBlank()) return false
+        try {
+            val ownTask = Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(mDisplayId)
+                .firstOrNull { it.topActivity?.packageName == packageName }
+            if (ownTask != null) {
+                return moveTaskToFront(ownTask.taskId)
+            }
+        } catch (e: Throwable) {
+            log(TAG, "moveOrStartPackage check own display error:", e)
+        }
+        val otherDisplays = LinkedHashSet<Int>()
+        otherDisplays.add(Display.DEFAULT_DISPLAY)
+        for (id in searchDisplayIds) {
+            if (id >= Display.DEFAULT_DISPLAY && id != mDisplayId) {
+                otherDisplays.add(id)
+            }
+        }
+        for (sourceDisplayId in otherDisplays) {
+            try {
+                val task = Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(sourceDisplayId)
+                    .firstOrNull { it.topActivity?.packageName == packageName }
+                if (task != null) {
+                    Instances.iActivityTaskManager.moveRootTaskToDisplay(task.taskId, mDisplayId)
+                    return moveTaskToFront(task.taskId)
+                }
+            } catch (e: Throwable) {
+                log(TAG, "moveOrStartPackage move from display=$sourceDisplayId error:", e)
+            }
+        }
+        return startActivity(packageName, userId)
     }
 
     fun startTaskId(taskId: Int?, packageName: String, userId: Int): Boolean {

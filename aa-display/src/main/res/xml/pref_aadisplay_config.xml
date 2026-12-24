@@ -129,6 +129,30 @@
     </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
+        app:key="CategoryPseudoSplitScreen"
+        app:title="@string/pref_category_pseudo_split_screen_title"
+        app:icon="@drawable/ic_split_screen_24"
+        app:iconSpaceReserved="false">
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="PseudoSplitScreenEnabled"
+            app:title="@string/pref_pseudo_split_screen_enabled_title"
+            app:summary="@string/pref_pseudo_split_screen_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="PseudoSplitScreenSide"
+            app:defaultValue="left"
+            app:title="@string/pref_pseudo_split_screen_side_title"
+            app:entries="@array/pseudo_split_screen_side_keys"
+            app:entryValues="@array/pseudo_split_screen_side_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
+
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
         app:key="CategoryCarGps"
         app:title="@string/pref_category_car_gps_title"
         app:icon="@drawable/ic_cat_gps_24"

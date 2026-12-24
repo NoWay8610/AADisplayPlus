@@ -38,6 +38,8 @@ sealed class AADisplayConfig<T>(val key: String) {
     object MediaBarEnabled: BooleanConfig("MediaBarEnabled", false)
     object MediaBarPosition: StringConfig("MediaBarPosition", "bottom")
     object MediaBarRestorePlaybackModes: BooleanConfig("MediaBarRestorePlaybackModes", true)
+    object PseudoSplitScreenEnabled: BooleanConfig("PseudoSplitScreenEnabled", false)
+    object PseudoSplitScreenSide: StringConfig("PseudoSplitScreenSide", SplitPaneSide.LEFT.configValue)
     object CarGpsOverrideEnabled: BooleanConfig("CarGpsOverrideEnabled", false)
     object CarGpsOverrideMode: StringConfig("CarGpsOverrideMode", "system")
     object CarGpsStaleTimeoutSec: IntConfig("CarGpsStaleTimeoutSec", CarGpsPolicy.DEFAULT_STALE_TIMEOUT_SEC)

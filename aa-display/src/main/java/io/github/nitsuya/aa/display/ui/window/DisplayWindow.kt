@@ -77,6 +77,9 @@ class DisplayWindow(
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val displayPowerLock = Any()
+    private val mOverlayWindowManager: WindowManager by lazy {
+        resolveDefaultDisplayWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY).second
+    }
 
     private var mDisplayRatio = 1f
     @Volatile
@@ -211,6 +214,7 @@ class DisplayWindow(
             }
             doInit()
             interactiveMonitor.init()
+            scheduleAutoBlackoutIfEnabled()
             log(TAG, "DisplayWindow init: ScreenOffReplaceLockScreen=$mScreenOffReplaceLockScreen, " +
                 "interactive=${Instances.powerManager.isInteractive}, displayId=${displayAdapter.mDisplayId}")
         }.onFailure {
@@ -355,7 +359,16 @@ class DisplayWindow(
             }
             svMirror.holder.addCallback(object: SurfaceHolder.Callback {
                 override fun surfaceCreated(holder: SurfaceHolder) {
-                    displayAdapter.addMirror(svMirror.surfaceControl)
+                    val mirrorHostDisplayId = svMirror.display?.displayId
+                    if (mirrorHostDisplayId == null || mirrorHostDisplayId != Display.DEFAULT_DISPLAY || mirrorHostDisplayId == displayAdapter.mDisplayId) {
+                        log(TAG, "skipping addMirror: unsafe host displayId=$mirrorHostDisplayId targetDisplayId=${displayAdapter.mDisplayId}")
+                        return
+                    }
+                    runCatching {
+                        displayAdapter.addMirror(svMirror.surfaceControl)
+                    }.onFailure {
+                        log(TAG, "addMirror failed for displayId=${displayAdapter.mDisplayId}", it)
+                    }
                 }
                 override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
                 override fun surfaceDestroyed(holder: SurfaceHolder) {
@@ -407,7 +420,7 @@ class DisplayWindow(
         mControllerBinding?.apply {
             ibMirrorDisplay.visibility = View.VISIBLE
         }
-        mDisplayRatio = Instances.windowManager.currentWindowMetrics.bounds.let {
+        mDisplayRatio = mOverlayWindowManager.currentWindowMetrics.bounds.let {
             (it.width().toFloat() / mDisplayWidth).coerceAtMost(it.height().toFloat() / mDisplayHeight)
         }
         mMirrorBinding?.apply {
@@ -670,6 +683,28 @@ class DisplayWindow(
 
     @Volatile
     private var mBlackoutView: View? = null
+    private var mBlackoutWindowManager: WindowManager? = null
+
+    private fun resolveDefaultDisplayWindowContext(windowType: Int): Pair<Context, WindowManager> {
+        val defaultDisplay = runCatching {
+            Instances.displayManager.getDisplay(Display.DEFAULT_DISPLAY)
+        }.getOrNull()
+        if (defaultDisplay != null) {
+            val displayContext = mContext.createDisplayContext(defaultDisplay)
+            val windowContext = runCatching {
+                displayContext.createWindowContext(defaultDisplay, windowType, null)
+            }.getOrNull()
+            val windowContextWm = windowContext?.getSystemService(WindowManager::class.java)
+            if (windowContext != null && windowContextWm != null) {
+                return windowContext to windowContextWm
+            }
+            val displayWm = displayContext.getSystemService(WindowManager::class.java)
+            if (displayWm != null) {
+                return displayContext to displayWm
+            }
+        }
+        return mContext to Instances.windowManager
+    }
 
     private fun runOnMainSync(timeoutMs: Long = 500L, action: () -> Unit): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -695,28 +730,6 @@ class DisplayWindow(
                 added = true
                 return@runOnMainSync
             }
-            val gestureDetector = GestureDetector(
-                mContext,
-                object : GestureDetector.SimpleOnGestureListener() {
-                    override fun onDown(e: MotionEvent): Boolean = true
-                    override fun onDoubleTap(e: MotionEvent): Boolean {
-                        onBlackoutDoubleTap()
-                        return true
-                    }
-                },
-            )
-            val view = View(mContext).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
-                isClickable = true
-                isFocusable = false
-                setOnTouchListener { v, event ->
-                    val handled = gestureDetector.onTouchEvent(event)
-                    if (handled) {
-                        runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
-                    }
-                    true
-                }
-            }
             val buildParams: (Int) -> WindowManager.LayoutParams = { windowType ->
                 WindowManager.LayoutParams(
                     WindowManager.LayoutParams.MATCH_PARENT,
@@ -736,11 +749,36 @@ class DisplayWindow(
             }
             val tryAddWithType: (Int, String) -> Boolean = { windowType, label ->
                 runCatching {
-                    Instances.windowManager.addView(view, buildParams(windowType))
+                    val (targetContext, targetWm) = resolveDefaultDisplayWindowContext(windowType)
+                    val gestureDetector = GestureDetector(
+                        targetContext,
+                        object : GestureDetector.SimpleOnGestureListener() {
+                            override fun onDown(e: MotionEvent): Boolean = true
+                            override fun onDoubleTap(e: MotionEvent): Boolean {
+                                onBlackoutDoubleTap()
+                                return true
+                            }
+                        },
+                    )
+                    val view = View(targetContext).apply {
+                        setBackgroundColor(android.graphics.Color.BLACK)
+                        isClickable = true
+                        isFocusable = false
+                        setOnTouchListener { v, event ->
+                            val handled = gestureDetector.onTouchEvent(event)
+                            if (handled) {
+                                runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+                            }
+                            true
+                        }
+                    }
+                    targetWm.addView(view, buildParams(windowType))
                     mBlackoutView = view
+                    mBlackoutWindowManager = targetWm
                     mDisplayPower = false
                     added = true
-                    log(TAG, "showBlackoutOverlay: active via $label")
+                    val targetDisplayId = runCatching { targetContext.display?.displayId }.getOrNull() ?: Display.DEFAULT_DISPLAY
+                    log(TAG, "showBlackoutOverlay: active via $label displayId=$targetDisplayId")
                     true
                 }.onFailure {
                     log(TAG, "showBlackoutOverlay failed via $label", it)
@@ -761,11 +799,13 @@ class DisplayWindow(
     private fun hideBlackoutOverlay() {
         val completed = runOnMainSync {
             val view = mBlackoutView ?: return@runOnMainSync
+            val targetWm = mBlackoutWindowManager ?: Instances.windowManager
             runCatching {
-                Instances.windowManager.removeView(view)
+                targetWm.removeView(view)
             }.onFailure {
                 log(TAG, "hideBlackoutOverlay failed", it)
             }
+            mBlackoutWindowManager = null
             mBlackoutView = null
             mDisplayPower = true
         }
@@ -889,7 +929,7 @@ class DisplayWindow(
         if(mControllerStatus) return
         mControllerBinding?.apply {
             runCatching {
-                Instances.windowManager.addView(root, mControllerLayoutParams)
+                mOverlayWindowManager.addView(root, mControllerLayoutParams)
                 mControllerStatus = true
             }.onFailure { log(TAG, "auxiliary controller view unavailable", it) }
             mChangeAlphaCountDownTimer.start()
@@ -898,7 +938,7 @@ class DisplayWindow(
     private fun hideController(){
         if(!mControllerStatus) return
         mControllerBinding?.apply {
-            tryOrNull { Instances.windowManager.removeView(root) }
+            tryOrNull { mOverlayWindowManager.removeView(root) }
             mControllerStatus = false
         }
     }
@@ -908,7 +948,7 @@ class DisplayWindow(
         hideRecentTask()
         mMirrorBinding?.apply {
             runCatching {
-                Instances.windowManager.addView(root, mMirrorLayoutParams)
+                mOverlayWindowManager.addView(root, mMirrorLayoutParams)
                 mMirrorStatus = true
             }.onFailure { log(TAG, "auxiliary mirror view unavailable", it) }
         }
@@ -916,7 +956,7 @@ class DisplayWindow(
     private fun hideMirror(){
         if(!mMirrorStatus) return
         mMirrorBinding?.apply {
-            tryOrNull { Instances.windowManager.removeView(root) }
+            tryOrNull { mOverlayWindowManager.removeView(root) }
             mMirrorStatus = false
         }
     }
@@ -1011,7 +1051,7 @@ class DisplayWindow(
                             v.setTag(R.id.drag_distance, dragSumDistance)
                         }
                     }
-                    Instances.windowManager.updateViewLayout(root, mControllerLayoutParams.apply {
+                    mOverlayWindowManager.updateViewLayout(root, mControllerLayoutParams.apply {
                         x = (dragMoveX - dragLastX + x).toInt()
                         y = (dragMoveY - dragLastY + y).toInt()
                     })
@@ -1022,7 +1062,7 @@ class DisplayWindow(
                 }
                 MotionEvent.ACTION_UP -> {
                     isDrag = v.getTag(R.id.is_drag) as Boolean
-                    Instances.windowManager.updateViewLayout(root, mControllerLayoutParams.apply {
+                    mOverlayWindowManager.updateViewLayout(root, mControllerLayoutParams.apply {
                         val displayMetrics = mContext.resources.displayMetrics
                         x = if(event.rawX > (displayMetrics.widthPixels / 2)) displayMetrics.widthPixels - root.measuredWidth else 0
                         if (y < 0) {

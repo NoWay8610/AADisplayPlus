@@ -114,6 +114,11 @@
     <string name="media_bar_no_media">No active media</string>
     <string name="media_bar_need_permission">Grant Notification Access in Settings</string>
 
+    <string name="pref_category_pseudo_split_screen_title">Pseudo Split Screen</string>
+    <string name="pref_pseudo_split_screen_enabled_title">Enable Pseudo Split Screen</string>
+    <string name="pref_pseudo_split_screen_enabled_summary">Show the split-screen button on the Media Control Bar and pre-warm the 30% media pane on connect</string>
+    <string name="pref_pseudo_split_screen_side_title">30% Area Position</string>
+
     <string name="pref_category_car_gps_title">Car GPS / Location</string>
     <string name="pref_car_gps_override_enabled_title">Override Location with Car GPS</string>
     <string name="pref_car_gps_override_enabled_summary">Inject car head-unit GPS/compass/speed (falls back to phone GPS when unavailable)</string>

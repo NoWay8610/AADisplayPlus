@@ -67,6 +67,10 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
         private var mAaVirtualDisplayAdapter: AaVirtualDisplayAdapter?
             get() = projectionOwner.current
             set(value) { projectionOwner.current = value }
+        private val secondaryProjectionOwner = ProjectionOwner<AaVirtualDisplayAdapter>()
+        private var mSecondaryVirtualDisplayAdapter: AaVirtualDisplayAdapter?
+            get() = secondaryProjectionOwner.current
+            set(value) { secondaryProjectionOwner.current = value }
 
         /**
          * Synchronous display power toggle for use from power button hook.
@@ -142,8 +146,30 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
             return mAaVirtualDisplayAdapter?.mDisplayId ?: Display.INVALID_DISPLAY
         }
 
+        fun getDisplayIds(): Set<Int> {
+            val ids = LinkedHashSet<Int>(2)
+            val primary = mAaVirtualDisplayAdapter?.mDisplayId ?: Display.INVALID_DISPLAY
+            val secondary = mSecondaryVirtualDisplayAdapter?.mDisplayId ?: Display.INVALID_DISPLAY
+            if (primary > Display.DEFAULT_DISPLAY) ids.add(primary)
+            if (secondary > Display.DEFAULT_DISPLAY) ids.add(secondary)
+            return ids
+        }
+
         fun getDensityDpi(): Int{
             return mAaVirtualDisplayAdapter?.mDensityDpi ?: 0
+        }
+
+        fun getDensityDpiForDisplay(displayId: Int): Int {
+            return adapterForDisplayId(displayId)?.mDensityDpi ?: getDensityDpi()
+        }
+
+        private fun adapterForDisplayId(displayId: Int): AaVirtualDisplayAdapter? {
+            if (displayId <= Display.DEFAULT_DISPLAY) return null
+            val primary = mAaVirtualDisplayAdapter
+            if (primary != null && primary.mDisplayId == displayId) return primary
+            val secondary = mSecondaryVirtualDisplayAdapter
+            if (secondary != null && secondary.mDisplayId == displayId) return secondary
+            return null
         }
     }
 
@@ -220,6 +246,11 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
 
     override fun onDestroyDisplay(){
         runMain {
+            val secondary = mSecondaryVirtualDisplayAdapter
+            if (secondary != null && secondaryProjectionOwner.clear(secondary)) {
+                runCatching { secondary.onDestroy() }
+                    .onFailure { log(TAG, "secondary teardown failed", it) }
+            }
             val adapter = mAaVirtualDisplayAdapter ?: return@runMain
             val window = mDisplayWindow
             val cleanup = {
@@ -454,5 +485,88 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
         configProvider.reload()
         cachedConfig = null
         return mAaVirtualDisplayAdapter?.updateImePolicy(imePolicy) ?: false
+    }
+
+    override fun onCreateSecondaryDisplay(width: Int, height: Int, densityDpi: Int, listener: IVirtualDisplayCreatedListener) {
+        runMain {
+            mSecondaryVirtualDisplayAdapter?.takeIf { it.isReady }?.apply {
+                configProvider.reload()
+                cachedConfig = null
+                onReconnected(width, height, densityDpi)
+                if (secondaryProjectionOwner.current === this && isReady) runCatching {
+                    listener.onAvailableDisplay(this.mDisplayId, false)
+                }.onFailure { log(TAG, "secondary display reconnect listener unavailable", it) }
+                return@runMain
+            }
+            mSecondaryVirtualDisplayAdapter?.let { pending ->
+                if (secondaryProjectionOwner.clear(pending)) pending.onDestroy()
+            }
+            configProvider.reload()
+            cachedConfig = null
+            val adapter = AaVirtualDisplayAdapter(
+                context = systemContext,
+                config = config,
+                onReady = {
+                    if (secondaryProjectionOwner.current !== this) {
+                        onDestroy()
+                        return@AaVirtualDisplayAdapter
+                    }
+                    onConnected(width, height, densityDpi) { displayId ->
+                        if (secondaryProjectionOwner.current === this && isReady) runCatching {
+                            listener.onAvailableDisplay(displayId, true)
+                        }.onFailure { log(TAG, "secondary display ready listener unavailable", it) }
+                    }
+                },
+                onFailure = { failed ->
+                    secondaryProjectionOwner.clear(failed)
+                },
+                isSecondary = true,
+            )
+            mSecondaryVirtualDisplayAdapter = adapter
+            adapter.initialize()
+        }
+    }
+
+    override fun setSecondaryDisplaySurface(surface: Surface?) {
+        runMain {
+            mSecondaryVirtualDisplayAdapter?.setSurface(surface)
+        }
+    }
+
+    override fun onDestroySecondaryDisplay() {
+        runMain {
+            mSecondaryVirtualDisplayAdapter?.let {
+                if (secondaryProjectionOwner.clear(it)) it.onDestroy()
+            }
+        }
+    }
+
+    override fun touchOnDisplay(displayId: Int, event: MotionEvent) {
+        val adapter = adapterForDisplayId(displayId)
+        runBlocking(Dispatchers.IO) {
+            adapter?.onTouch(event)
+        }
+    }
+
+    override fun pressKeyOnDisplay(displayId: Int, action: Int) {
+        val adapter = adapterForDisplayId(displayId)
+        runIO {
+            adapter?.onPressKey(action)
+        }
+    }
+
+    override fun startActivityOnDisplay(displayId: Int, packageName: String, userId: Int) {
+        val adapter = adapterForDisplayId(displayId)
+        runIO {
+            adapter?.startActivity(packageName, userId)
+        }
+    }
+
+    override fun moveOrStartPackageOnDisplay(displayId: Int, packageName: String, userId: Int) {
+        val adapter = adapterForDisplayId(displayId)
+        val searchIds = getDisplayIds()
+        runIO {
+            adapter?.moveOrStartPackage(packageName, userId, searchIds)
+        }
     }
 }

@@ -41,4 +41,12 @@ interface ICoreManager {
     boolean updateCarLocation(in Location location, long staleTimeoutMs);
     void clearCarLocation();
     boolean setDisplayImePolicy(int imePolicy);
+
+    void onCreateSecondaryDisplay(int width, int height, int densityDpi, IVirtualDisplayCreatedListener listener);
+    void setSecondaryDisplaySurface(in Surface surface);
+    void onDestroySecondaryDisplay();
+    void touchOnDisplay(int displayId, in MotionEvent motionEvent);
+    void pressKeyOnDisplay(int displayId, int action);
+    void startActivityOnDisplay(int displayId, String packageName, int userId);
+    void moveOrStartPackageOnDisplay(int displayId, String packageName, int userId);
 }

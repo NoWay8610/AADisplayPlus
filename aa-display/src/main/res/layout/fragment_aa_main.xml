@@ -123,12 +123,65 @@
             android:layout_height="match_parent"
             android:layout_weight="1">
 
-            <TextureView
-                android:id="@+id/tvDisplay"
+            <FrameLayout
+                android:id="@+id/splitDisplayRow"
                 android:layout_width="match_parent"
-                android:layout_height="match_parent"
-                android:visibility="visible"
-                tools:visibility="visible" />
+                android:layout_height="match_parent">
+
+                <FrameLayout
+                    android:id="@+id/secondaryPaneContainer"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="start"
+                    android:visibility="gone">
+
+                    <TextureView
+                        android:id="@+id/tvDisplaySecondary"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent" />
+
+                    <View
+                        android:id="@+id/secondaryActiveIndicator"
+                        android:layout_width="match_parent"
+                        android:layout_height="3dp"
+                        android:layout_gravity="top"
+                        android:background="#FF4FC3F7"
+                        android:visibility="gone" />
+
+                </FrameLayout>
+
+                <View
+                    android:id="@+id/splitDivider"
+                    android:layout_width="2dp"
+                    android:layout_height="match_parent"
+                    android:layout_gravity="start"
+                    android:background="#FF333333"
+                    android:visibility="gone" />
+
+                <FrameLayout
+                    android:id="@+id/primaryPaneContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="#FF000000">
+
+                    <TextureView
+                        android:id="@+id/tvDisplay"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:visibility="visible"
+                        tools:visibility="visible" />
+
+                    <View
+                        android:id="@+id/primaryActiveIndicator"
+                        android:layout_width="match_parent"
+                        android:layout_height="3dp"
+                        android:layout_gravity="top"
+                        android:background="#FF4FC3F7"
+                        android:visibility="gone" />
+
+                </FrameLayout>
+
+            </FrameLayout>
 
             <TextView
                 android:id="@+id/tvHudToast"
@@ -177,6 +230,21 @@
             android:paddingVertical="6dp"
             android:visibility="gone"
             tools:visibility="visible">
+
+            <ImageButton
+                android:id="@+id/btnMediaSplitToggle"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
+                android:layout_marginEnd="4dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:focusable="false"
+                android:focusableInTouchMode="false"
+                android:padding="10dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_split_screen_24"
+                android:tint="#FFFFFFFF"
+                android:visibility="gone"
+                tools:ignore="ContentDescription" />
 
             <ImageView
                 android:id="@+id/ivMediaArt"

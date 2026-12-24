@@ -31,6 +31,7 @@ data class MediaUiState(
     val shuffleEnabled: Boolean,
     val repeatSupported: Boolean,
     val repeatMode: Int,
+    val packageName: String? = null,
 )
 
 class MediaSessionBridge(
@@ -184,6 +185,7 @@ class MediaSessionBridge(
                     shuffleEnabled = false,
                     repeatSupported = false,
                     repeatMode = MediaBarPolicy.REPEAT_MODE_INVALID,
+                    packageName = null,
                 )
             )
             return
@@ -565,6 +567,7 @@ class MediaSessionBridge(
                     shuffleEnabled = false,
                     repeatSupported = false,
                     repeatMode = MediaBarPolicy.REPEAT_MODE_INVALID,
+                    packageName = null,
                 )
             )
             return
@@ -659,6 +662,7 @@ class MediaSessionBridge(
                 shuffleEnabled = shuffleEnabled,
                 repeatSupported = resolvedRepeat.supported,
                 repeatMode = resolvedRepeat.mode,
+                packageName = controller.packageName,
             )
         )
     }

@@ -23,6 +23,16 @@
         <item>right</item>
     </string-array>
 
+    <string-array name="pseudo_split_screen_side_keys">
+        <item>Left</item>
+        <item>Right</item>
+    </string-array>
+
+    <string-array name="pseudo_split_screen_side_values">
+        <item>left</item>
+        <item>right</item>
+    </string-array>
+
     <string-array name="car_gps_override_mode_keys">
         <item>System injection (non-mock, recommended)</item>
         <item>Mock Location (Developer Options)</item>

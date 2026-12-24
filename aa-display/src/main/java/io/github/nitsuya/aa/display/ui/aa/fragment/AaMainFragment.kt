@@ -13,6 +13,7 @@ import android.util.Log
 import android.support.car.Car
 import android.support.car.CarConnectionCallback
 import android.view.*
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.Space
@@ -45,6 +46,8 @@ import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
 import io.github.nitsuya.aa.display.util.CarGpsPolicy
 import io.github.nitsuya.aa.display.util.MediaBarPolicy
 import io.github.nitsuya.aa.display.util.MediaBarPosition
+import io.github.nitsuya.aa.display.util.SplitPaneSide
+import io.github.nitsuya.aa.display.util.SplitScreenPolicy
 import io.github.nitsuya.aa.display.util.VoiceAssistTarget
 import io.github.nitsuya.aa.display.util.VoiceControlPolicy
 import io.github.nitsuya.aa.display.util.VoiceInAppFailureAction
@@ -67,6 +70,104 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     // （初始 0，不从 post() 采样预设——避免与 system_server 持久 VD 真实尺寸脱钩误判）。
     private var lastAppliedW = 0
     private var lastAppliedH = 0
+
+    // Custom 30:70 split screen state (secondary = 30% media player, primary = 70% nav)
+    private var pseudoSplitFeatureActive = false
+    private var splitPaneSide = SplitPaneSide.LEFT
+    private var splitEnabled = false
+    private var secondaryDisplayId: Int = Display.INVALID_DISPLAY
+    private var lastSecondaryAppliedW = 0
+    private var lastSecondaryAppliedH = 0
+    private var secondaryRepairDownTime = Long.MIN_VALUE
+    private var activeSlot = SplitScreenPolicy.PRIMARY_SLOT
+    private var currentMediaPackage: String? = null
+    private var lastMediaPackage: String? = null
+    private var pendingSecondaryPackage: String? = null
+    private var prewarmedSecondaryPackage: String? = null
+    private var secondaryTouchRegistered = false
+    private var pendingSecondaryLaunchRunnable: Runnable? = null
+
+    private var attachedPrimaryTexture: SurfaceTexture? = null
+    private var attachedPrimarySurface: Surface? = null
+    private var attachedSecondaryTexture: SurfaceTexture? = null
+    private var attachedSecondarySurface: Surface? = null
+
+    private fun cancelPendingSecondaryLaunch() {
+        pendingSecondaryLaunchRunnable?.let { hudToastHandler.removeCallbacks(it) }
+        pendingSecondaryLaunchRunnable = null
+    }
+
+    private fun schedulePendingSecondaryPackage(dispId: Int, delayMs: Long = 150L) {
+        cancelPendingSecondaryLaunch()
+        if (delayMs <= 0L) {
+            dispatchPendingSecondaryPackage(dispId)
+            return
+        }
+        val runnable = Runnable {
+            pendingSecondaryLaunchRunnable = null
+            dispatchPendingSecondaryPackage(dispId)
+        }
+        pendingSecondaryLaunchRunnable = runnable
+        hudToastHandler.postDelayed(runnable, delayMs)
+    }
+
+    private fun attachPrimarySurfaceIfNeeded(surfaceTexture: SurfaceTexture) {
+        if (attachedPrimaryTexture === surfaceTexture && attachedPrimarySurface?.isValid == true) {
+            return
+        }
+        attachedPrimarySurface?.let { runCatching { it.release() } }
+        val newSurface = Surface(surfaceTexture)
+        attachedPrimaryTexture = surfaceTexture
+        attachedPrimarySurface = newSurface
+        CoreApi.setDisplaySurface(newSurface)
+    }
+
+    private fun releasePrimarySurface(detachFromDisplay: Boolean) {
+        if (detachFromDisplay) {
+            CoreApi.setDisplaySurface(null)
+        }
+        attachedPrimarySurface?.let { runCatching { it.release() } }
+        attachedPrimarySurface = null
+        attachedPrimaryTexture = null
+    }
+
+    private fun attachSecondarySurfaceIfNeeded(surfaceTexture: SurfaceTexture): Boolean {
+        if (attachedSecondaryTexture === surfaceTexture && attachedSecondarySurface?.isValid == true) {
+            return false
+        }
+        attachedSecondarySurface?.let { runCatching { it.release() } }
+        val newSurface = Surface(surfaceTexture)
+        attachedSecondaryTexture = surfaceTexture
+        attachedSecondarySurface = newSurface
+        CoreApi.setSecondaryDisplaySurface(newSurface)
+        Log.i(TAG, "attachSecondarySurfaceIfNeeded: attached new Surface for secondary displayId=$secondaryDisplayId")
+        return true
+    }
+
+    private fun detachSecondarySurface() {
+        CoreApi.setSecondaryDisplaySurface(null)
+        attachedSecondarySurface?.let { runCatching { it.release() } }
+        attachedSecondarySurface = null
+        attachedSecondaryTexture = null
+    }
+
+    private val secondarySurfaceListener = object : TextureView.SurfaceTextureListener {
+        override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) {
+            Log.i(TAG, "secondarySurface onAvailable: ${width}x${height} displayId=$secondaryDisplayId")
+            syncSecondaryVd(surface, width, height)
+        }
+        override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+            Log.i(TAG, "secondarySurface onSizeChanged: ${width}x${height} displayId=$secondaryDisplayId")
+            syncSecondaryVd(surface, width, height)
+        }
+        override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+            Log.i(TAG, "secondarySurface onDestroyed: displayId=$secondaryDisplayId")
+            cancelPendingSecondaryLaunch()
+            detachSecondarySurface()
+            return true
+        }
+        override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
+    }
 
     private fun displayDpi(): Int = AADisplayConfig.VirtualDisplayDpi.get(config).let {
         if (it <= 50) resources.displayMetrics.densityDpi else it
@@ -131,6 +232,11 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         if (key == null || key.startsWith("MediaBar")) {
             runMain {
                 if (isAdded) refreshMediaBarConfig()
+            }
+        }
+        if (key == null || key.startsWith("PseudoSplitScreen")) {
+            runMain {
+                if (isAdded) refreshPseudoSplitConfig()
             }
         }
     }
@@ -240,7 +346,16 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                                     if (fm.findFragmentByTag("RecentTask") != null) {
                                         runMain { AaDisplayActivityKt.hideRecentTask(fm) }
                                     } else {
-                                        CoreApi.pressKey(action)
+                                        val targetSlot = SplitScreenPolicy.resolveBackKeySlot(
+                                            splitEnabled = splitEnabled,
+                                            activeSlot = activeSlot,
+                                            secondaryDisplayId = secondaryDisplayId,
+                                        )
+                                        if (targetSlot == SplitScreenPolicy.SECONDARY_SLOT) {
+                                            CoreApi.pressKeyOnDisplay(secondaryDisplayId, action)
+                                        } else {
+                                            CoreApi.pressKey(action)
+                                        }
                                     }
                                 }
                                 KeyEvent.KEYCODE_HOME -> CoreApi.startLauncher()
@@ -295,8 +410,18 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         setupCarGpsBridge()
         setupCarNavigationBridge()
         refreshMediaBarConfig()
+        refreshPseudoSplitConfig()
         refreshGpsConfig()
         refreshNavConfig()
+        baseBinding.splitDisplayRow.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            val newW = right - left
+            val newH = bottom - top
+            val oldW = oldRight - oldLeft
+            val oldH = oldBottom - oldTop
+            if ((newW != oldW || newH != oldH) && pseudoSplitFeatureActive) {
+                applySplitPaneLayout()
+            }
+        }
         baseBinding.tvDisplay.post  {
             // 仅这里建 adapter + 全套 setup（触摸/接收器/Car）。**不**预设 lastApplied，
             // 把 VD 尺寸的权威来源交给 surface 回调（syncVd）—— post() 采样可能过早/过时，
@@ -316,7 +441,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                         NavNotificationBus.targetDisplayId = displayId
                         runMain {
                             if (baseBinding.tvDisplay.isAvailable) {
-                                CoreApi.setDisplaySurface(Surface(baseBinding.tvDisplay.surfaceTexture))
+                                baseBinding.tvDisplay.surfaceTexture?.let { attachPrimarySurfaceIfNeeded(it) }
                             }
                             baseBinding.tvDisplay.surfaceTextureListener = this@AaMainFragment
                             baseBinding.tvDisplay.isClickable = true
@@ -334,6 +459,10 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                                 val uptimeMillis = SystemClock.uptimeMillis()
                                 if (e.action === MotionEvent.ACTION_DOWN) {
                                     repairDownTime = uptimeMillis
+                                    if (activeSlot != SplitScreenPolicy.PRIMARY_SLOT) {
+                                        activeSlot = SplitScreenPolicy.PRIMARY_SLOT
+                                        updateActivePaneIndicators()
+                                    }
                                 }
                                 val pointerCoords: Array<MotionEvent.PointerCoords?> = arrayOfNulls(e.pointerCount)
                                 val pointerProperties: Array<MotionEvent.PointerProperties?> = arrayOfNulls(e.pointerCount)
@@ -358,6 +487,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                                 addAction(AABroadcastConst.ACTION_STEERING_WHEEL_CONTROL)
                             }, ContextCompat.RECEIVER_EXPORTED)
 
+                            applySplitPaneLayout()
                         }
                     }
                 }
@@ -374,6 +504,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         super.onResume()
         isForeground = true
         refreshMediaBarConfig()
+        refreshPseudoSplitConfig()
         refreshGpsConfig()
         refreshNavConfig()
         Log.i(TAG, "AaMainFragment.onResume: displayId=$displayId")
@@ -397,11 +528,18 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         carNavigationBridge?.stop()
         carNavigationBridge = null
         hudToastHandler.removeCallbacks(hideHudToastRunnable)
+        cancelPendingSecondaryLaunch()
         navVisualAnalyzer?.stop()
         navVisualAnalyzer = null
         voiceMicTapController?.shutdown()
         voiceMicTapController = null
         NavNotificationBus.targetDisplayId = Display.INVALID_DISPLAY
+        splitEnabled = false
+        secondaryDisplayId = Display.INVALID_DISPLAY
+        pendingSecondaryPackage = null
+        prewarmedSecondaryPackage = null
+        releasePrimarySurface(detachFromDisplay = false)
+        detachSecondarySurface()
         CoreApi.onDestroyDisplay()
         tryOrNull {
             this@AaMainFragment.requireContext().unregisterReceiver(broadcastReceiver)
@@ -414,6 +552,10 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         mediaSessionBridge = MediaSessionBridge(requireContext()) { state ->
             renderMediaState(state)
         }
+        baseBinding.btnMediaSplitToggle.setOnClickListener {
+            toggleSplitScreen()
+        }
+        updateSplitToggleUi()
         baseBinding.btnMediaShuffle.setOnClickListener {
             mediaSessionBridge?.toggleShuffle()
         }
@@ -475,6 +617,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         } else {
             mediaSessionBridge?.stop()
         }
+        refreshPseudoSplitConfig()
     }
 
     private fun refreshGpsConfig() {
@@ -565,6 +708,9 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         val halfButtonGap = dp(20)
 
         if (!enabled) {
+            if (splitEnabled) {
+                setSplitEnabled(false)
+            }
             bar.visibility = View.GONE
             return
         }
@@ -578,7 +724,12 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         detachFromParent(secondaryControls)
         controls.removeAllViews()
 
+        val splitBtn = baseBinding.btnMediaSplitToggle
         if (position.isHorizontalBar) {
+            splitBtn.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                marginEnd = dp(4)
+                bottomMargin = 0
+            }
             bar.layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 dp(60),
@@ -619,6 +770,10 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             controls.addView(btnRepeat)
             controls.addView(secondaryControls)
         } else {
+            splitBtn.layoutParams = LinearLayout.LayoutParams(dp(48), dp(48)).apply {
+                marginEnd = 0
+                bottomMargin = dp(6)
+            }
             bar.layoutParams = LinearLayout.LayoutParams(
                 dp(188),
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -934,6 +1089,294 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             else -> 0.4f
         }
         baseBinding.btnMediaRepeat.imageTintList = ColorStateList.valueOf(Color.WHITE)
+
+        currentMediaPackage = state.packageName
+        if (!state.packageName.isNullOrBlank()) {
+            lastMediaPackage = state.packageName
+        }
+        if (pseudoSplitFeatureActive && secondaryDisplayId > Display.DEFAULT_DISPLAY) {
+            val targetPkg = SplitScreenPolicy.resolveTargetMediaPackage(currentMediaPackage, lastMediaPackage)
+            if (targetPkg != null && targetPkg != prewarmedSecondaryPackage) {
+                pendingSecondaryPackage = targetPkg
+                schedulePendingSecondaryPackage(secondaryDisplayId, delayMs = 150L)
+            }
+        }
+        updateSplitToggleUi()
+    }
+
+    private fun refreshPseudoSplitConfig() {
+        if (!isAdded || !::config.isInitialized) return
+        val pseudoEnabled = AADisplayConfig.PseudoSplitScreenEnabled.get(config)
+        val mediaBarEnabled = AADisplayConfig.MediaBarEnabled.get(config)
+        val side = SplitPaneSide.fromConfig(AADisplayConfig.PseudoSplitScreenSide.get(config))
+        val nextActive = SplitScreenPolicy.isSplitFeatureActive(pseudoEnabled, mediaBarEnabled)
+        pseudoSplitFeatureActive = nextActive
+        splitPaneSide = side
+        if (!nextActive) {
+            teardownSecondaryPrewarmAndSplit()
+        } else {
+            applySplitPaneLayout()
+        }
+        updateSplitToggleUi()
+        updateActivePaneIndicators()
+    }
+
+    private fun teardownSecondaryPrewarmAndSplit() {
+        splitEnabled = false
+        activeSlot = SplitScreenPolicy.PRIMARY_SLOT
+        pendingSecondaryPackage = null
+        prewarmedSecondaryPackage = null
+        cancelPendingSecondaryLaunch()
+        if (isAdded) {
+            baseBinding.secondaryPaneContainer.visibility = View.GONE
+            baseBinding.splitDivider.visibility = View.GONE
+            val primaryLp = baseBinding.primaryPaneContainer.layoutParams as? FrameLayout.LayoutParams
+            if (primaryLp != null && (primaryLp.marginStart != 0 || primaryLp.marginEnd != 0)) {
+                primaryLp.marginStart = 0
+                primaryLp.marginEnd = 0
+                baseBinding.primaryPaneContainer.layoutParams = primaryLp
+            }
+        }
+        if (secondaryDisplayId != Display.INVALID_DISPLAY) {
+            detachSecondarySurface()
+            CoreApi.onDestroySecondaryDisplay()
+            secondaryDisplayId = Display.INVALID_DISPLAY
+            lastSecondaryAppliedW = 0
+            lastSecondaryAppliedH = 0
+        }
+    }
+
+    private fun applySplitPaneLayout() {
+        if (!isAdded) return
+        if (!pseudoSplitFeatureActive) {
+            baseBinding.secondaryPaneContainer.visibility = View.GONE
+            baseBinding.splitDivider.visibility = View.GONE
+            val primaryLp = baseBinding.primaryPaneContainer.layoutParams as? FrameLayout.LayoutParams
+            if (primaryLp != null && (primaryLp.marginStart != 0 || primaryLp.marginEnd != 0)) {
+                primaryLp.marginStart = 0
+                primaryLp.marginEnd = 0
+                baseBinding.primaryPaneContainer.layoutParams = primaryLp
+            }
+            return
+        }
+        val containerW = baseBinding.splitDisplayRow.width
+        if (containerW <= 0) return
+        val dividerW = (2 * resources.displayMetrics.density).toInt().coerceAtLeast(1)
+        val secW = SplitScreenPolicy.computeSecondaryPaneWidthPx(containerW, dividerW)
+        if (secW <= 0) return
+
+        val secGravity = if (splitPaneSide == SplitPaneSide.LEFT) Gravity.START else Gravity.END
+
+        val secViewContainer = baseBinding.secondaryPaneContainer
+        val secLp = secViewContainer.layoutParams as? FrameLayout.LayoutParams
+        if (secLp != null && (secLp.width != secW || secLp.gravity != secGravity)) {
+            secLp.width = secW
+            secLp.height = FrameLayout.LayoutParams.MATCH_PARENT
+            secLp.gravity = secGravity
+            secViewContainer.layoutParams = secLp
+        }
+        val targetSecVis = View.VISIBLE
+        if (secViewContainer.visibility != targetSecVis) {
+            secViewContainer.visibility = targetSecVis
+            Log.i(TAG, "applySplitPaneLayout: pre-warm/show secondaryPaneContainer ${secW}px side=$splitPaneSide splitEnabled=$splitEnabled")
+        }
+
+        val divider = baseBinding.splitDivider
+        val divLp = divider.layoutParams as? FrameLayout.LayoutParams
+        val targetDivStart = if (splitPaneSide == SplitPaneSide.LEFT) secW else 0
+        val targetDivEnd = if (splitPaneSide == SplitPaneSide.RIGHT) secW else 0
+        if (divLp != null && (divLp.gravity != secGravity || divLp.marginStart != targetDivStart || divLp.marginEnd != targetDivEnd)) {
+            divLp.gravity = secGravity
+            divLp.marginStart = targetDivStart
+            divLp.marginEnd = targetDivEnd
+            divider.layoutParams = divLp
+        }
+        val targetDivVis = if (splitEnabled) View.VISIBLE else View.GONE
+        if (divider.visibility != targetDivVis) {
+            divider.visibility = targetDivVis
+        }
+
+        val primaryContainer = baseBinding.primaryPaneContainer
+        val priLp = primaryContainer.layoutParams as? FrameLayout.LayoutParams
+        val offset = if (splitEnabled) secW + dividerW else 0
+        val targetPriStart = if (splitPaneSide == SplitPaneSide.LEFT) offset else 0
+        val targetPriEnd = if (splitPaneSide == SplitPaneSide.RIGHT) offset else 0
+        if (priLp != null && (priLp.marginStart != targetPriStart || priLp.marginEnd != targetPriEnd)) {
+            priLp.marginStart = targetPriStart
+            priLp.marginEnd = targetPriEnd
+            primaryContainer.layoutParams = priLp
+        }
+
+        val secTextureView = baseBinding.tvDisplaySecondary
+        secTextureView.isClickable = splitEnabled
+        secTextureView.isFocusable = splitEnabled
+        secTextureView.isFocusableInTouchMode = splitEnabled
+        secTextureView.surfaceTextureListener = secondarySurfaceListener
+        ensureSecondaryTouchListener()
+        if (displayId != Display.INVALID_DISPLAY &&
+            secTextureView.isAvailable &&
+            secTextureView.surfaceTexture != null &&
+            secTextureView.width > 0 &&
+            secTextureView.height > 0
+        ) {
+            syncSecondaryVd(secTextureView.surfaceTexture!!, secTextureView.width, secTextureView.height)
+        }
+    }
+
+    private fun updateSplitToggleUi() {
+        if (!isAdded) return
+        val btn = baseBinding.btnMediaSplitToggle
+        if (!pseudoSplitFeatureActive) {
+            btn.visibility = View.GONE
+            return
+        }
+        btn.visibility = View.VISIBLE
+        val targetPkg = SplitScreenPolicy.resolveTargetMediaPackage(currentMediaPackage, lastMediaPackage)
+        val canToggle = splitEnabled || targetPkg != null
+        btn.setImageResource(
+            if (splitEnabled) R.drawable.ic_fullscreen_24 else R.drawable.ic_split_screen_24
+        )
+        btn.isEnabled = canToggle
+        btn.alpha = if (canToggle) 1.0f else 0.35f
+        btn.imageTintList = ColorStateList.valueOf(Color.WHITE)
+    }
+
+    private fun updateActivePaneIndicators() {
+        if (!isAdded) return
+        if (!splitEnabled) {
+            baseBinding.secondaryActiveIndicator.visibility = View.GONE
+            baseBinding.primaryActiveIndicator.visibility = View.GONE
+            return
+        }
+        baseBinding.secondaryActiveIndicator.visibility =
+            if (activeSlot == SplitScreenPolicy.SECONDARY_SLOT) View.VISIBLE else View.GONE
+        baseBinding.primaryActiveIndicator.visibility =
+            if (activeSlot == SplitScreenPolicy.PRIMARY_SLOT) View.VISIBLE else View.GONE
+    }
+
+    private fun toggleSplitScreen() {
+        Log.i(TAG, "btnMediaSplitToggle clicked: splitEnabled=$splitEnabled currentPkg=$currentMediaPackage lastPkg=$lastMediaPackage")
+        setSplitEnabled(!splitEnabled)
+    }
+
+    @SuppressLint("ClickableViewAccessibility")
+    private fun ensureSecondaryTouchListener() {
+        if (secondaryTouchRegistered) return
+        secondaryTouchRegistered = true
+        val view = baseBinding.tvDisplaySecondary
+        view.setOnTouchListener { _, e ->
+            val targetDisplayId = secondaryDisplayId
+            if (!splitEnabled || targetDisplayId == Display.INVALID_DISPLAY) {
+                return@setOnTouchListener false
+            }
+            val uptimeMillis = SystemClock.uptimeMillis()
+            if (e.action == MotionEvent.ACTION_DOWN) {
+                secondaryRepairDownTime = uptimeMillis
+                if (activeSlot != SplitScreenPolicy.SECONDARY_SLOT) {
+                    activeSlot = SplitScreenPolicy.SECONDARY_SLOT
+                    updateActivePaneIndicators()
+                }
+            }
+            val pointerCoords = arrayOfNulls<MotionEvent.PointerCoords>(e.pointerCount)
+            val pointerProperties = arrayOfNulls<MotionEvent.PointerProperties>(e.pointerCount)
+            for (i in 0 until e.pointerCount) {
+                pointerCoords[i] = MotionEvent.PointerCoords().apply { e.getPointerCoords(i, this) }
+                pointerProperties[i] = MotionEvent.PointerProperties().apply { e.getPointerProperties(i, this) }
+            }
+            val newEvent = MotionEvent.obtain(
+                secondaryRepairDownTime,
+                uptimeMillis,
+                e.action,
+                e.pointerCount,
+                pointerProperties,
+                pointerCoords,
+                0, 0, 1.0f, 1.0f, 0, 0, 0, 0,
+            )
+            newEvent.source = InputDeviceCompat.SOURCE_TOUCHSCREEN
+            CoreApi.touchOnDisplay(targetDisplayId, newEvent)
+            newEvent.recycle()
+            true
+        }
+    }
+
+    private fun setSplitEnabled(enable: Boolean) {
+        if (enable == splitEnabled) return
+        if (enable) {
+            if (!pseudoSplitFeatureActive) return
+            val targetPkg = SplitScreenPolicy.resolveTargetMediaPackage(currentMediaPackage, lastMediaPackage)
+                ?: return
+            splitEnabled = true
+            activeSlot = SplitScreenPolicy.SECONDARY_SLOT
+            if (targetPkg != prewarmedSecondaryPackage) {
+                pendingSecondaryPackage = targetPkg
+            }
+            applySplitPaneLayout()
+            updateActivePaneIndicators()
+            updateSplitToggleUi()
+            if (secondaryDisplayId > Display.DEFAULT_DISPLAY && pendingSecondaryPackage != null) {
+                schedulePendingSecondaryPackage(secondaryDisplayId, delayMs = 0L)
+            }
+        } else {
+            splitEnabled = false
+            activeSlot = SplitScreenPolicy.PRIMARY_SLOT
+            // Keep secondary Surface & VirtualDisplay warm (VISIBLE behind opaque primaryPaneContainer,
+            // state=ON) while hidden to avoid SurfaceFlinger/TextureView black screen on re-attach and keep instant toggle.
+            applySplitPaneLayout()
+            updateActivePaneIndicators()
+            updateSplitToggleUi()
+        }
+    }
+
+    private fun dispatchPendingSecondaryPackage(dispId: Int) {
+        val pkg = pendingSecondaryPackage ?: return
+        if (dispId <= Display.DEFAULT_DISPLAY || !pseudoSplitFeatureActive) return
+        pendingSecondaryPackage = null
+        prewarmedSecondaryPackage = pkg
+        Log.i(TAG, "dispatchPendingSecondaryPackage: displayId=$dispId pkg=$pkg splitEnabled=$splitEnabled")
+        CoreApi.moveOrStartPackageOnDisplay(dispId, pkg, 0)
+    }
+
+    private fun syncSecondaryVd(surface: SurfaceTexture, width: Int, height: Int) {
+        if (!pseudoSplitFeatureActive || displayId == Display.INVALID_DISPLAY || width <= 0 || height <= 0) return
+        val secDpi = SplitScreenPolicy.computeSecondaryDpi(width, displayDpi())
+        if (secondaryDisplayId != Display.INVALID_DISPLAY && width == lastSecondaryAppliedW && height == lastSecondaryAppliedH) {
+            val attachedNew = attachSecondarySurfaceIfNeeded(surface)
+            if (pendingSecondaryPackage == null) {
+                val targetPkg = SplitScreenPolicy.resolveTargetMediaPackage(currentMediaPackage, lastMediaPackage)
+                if (targetPkg != null && targetPkg != prewarmedSecondaryPackage) {
+                    pendingSecondaryPackage = targetPkg
+                }
+            }
+            schedulePendingSecondaryPackage(secondaryDisplayId, delayMs = if (attachedNew) 150L else 0L)
+            return
+        }
+        Log.i(TAG, "syncSecondaryVd resize secondary VD -> ${width}x${height} dpi=$secDpi (was ${lastSecondaryAppliedW}x${lastSecondaryAppliedH})")
+        lastSecondaryAppliedW = width
+        lastSecondaryAppliedH = height
+        CoreApi.onCreateSecondaryDisplay(width, height, secDpi, object : IVirtualDisplayCreatedListener.Stub() {
+            override fun onAvailableDisplay(displayId: Int, create: Boolean) {
+                this@AaMainFragment.secondaryDisplayId = displayId
+                runMain {
+                    if (!isAdded || !pseudoSplitFeatureActive) {
+                        cancelPendingSecondaryLaunch()
+                        return@runMain
+                    }
+                    val secView = baseBinding.tvDisplaySecondary
+                    val attachedNew = if (secView.isAvailable) {
+                        secView.surfaceTexture?.let { attachSecondarySurfaceIfNeeded(it) } ?: false
+                    } else {
+                        false
+                    }
+                    if (pendingSecondaryPackage == null) {
+                        val targetPkg = SplitScreenPolicy.resolveTargetMediaPackage(currentMediaPackage, lastMediaPackage)
+                        if (targetPkg != null && targetPkg != prewarmedSecondaryPackage) {
+                            pendingSecondaryPackage = targetPkg
+                        }
+                    }
+                    schedulePendingSecondaryPackage(displayId, delayMs = if (attachedNew || create) 150L else 0L)
+                }
+            }
+        })
     }
 
     // VD 尺寸单一权威源 = surface 回调（覆盖 Available 重建 + SizeChanged 两条路径）。
@@ -945,12 +1388,12 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     //   首回调把 VD 收敛到竖向后即稳定，结果 == 验收的竖屏（VD==竖向 surface，无黑边）。
     private fun syncVd(surface: SurfaceTexture, width: Int, height: Int) {
         if (width <= 0 || height <= 0 || displayId == Display.INVALID_DISPLAY) {
-            CoreApi.setDisplaySurface(Surface(surface)); return
+            attachPrimarySurfaceIfNeeded(surface); return
         }
         val vdW = resolvedDisplayWidth(width)
         val vdH = resolvedDisplayHeight(height)
         if (vdW == lastAppliedW && vdH == lastAppliedH) {
-            CoreApi.setDisplaySurface(Surface(surface)); return
+            attachPrimarySurfaceIfNeeded(surface); return
         }
         Log.i(TAG, "syncVd resize VD -> ${vdW}x${vdH} (was ${lastAppliedW}x${lastAppliedH})")
         lastAppliedW = vdW
@@ -960,13 +1403,20 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         CoreApi.onCreateDisplay(vdW, vdH, displayDpi(), object : IVirtualDisplayCreatedListener.Stub() {
             override fun onAvailableDisplay(displayId: Int, create: Boolean) {
                 this@AaMainFragment.displayId = displayId
-                runMain { CoreApi.setDisplaySurface(Surface(surface)) }
+                runMain {
+                    if (isAdded) {
+                        attachPrimarySurfaceIfNeeded(surface)
+                    }
+                }
             }
         })
     }
 
     override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) = syncVd(surface, width, height)
     override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) = syncVd(surface, width, height)
-    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean  = false
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        releasePrimarySurface(detachFromDisplay = false)
+        return false
+    }
     override fun onSurfaceTextureUpdated(surface: SurfaceTexture) {}
 }

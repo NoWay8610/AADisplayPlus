@@ -114,6 +114,11 @@
     <string name="media_bar_no_media">再生中のメディアなし</string>
     <string name="media_bar_need_permission">設定から「通知へのアクセス」を許可してください</string>
 
+    <string name="pref_category_pseudo_split_screen_title">疑似画面分割</string>
+    <string name="pref_pseudo_split_screen_enabled_title">疑似画面分割を有効にする</string>
+    <string name="pref_pseudo_split_screen_enabled_summary">メディアコントロールバーに画面分割ボタンを表示し、接続時に分割側（30%）を事前準備します</string>
+    <string name="pref_pseudo_split_screen_side_title">30% 領域の表示位置</string>
+
     <string name="pref_category_car_gps_title">車載 GPS / 位置情報</string>
     <string name="pref_car_gps_override_enabled_title">車載 GPS で位置情報を上書き</string>
     <string name="pref_car_gps_override_enabled_summary">車載器からの GPS・方位・車速で端末の位置情報を上書きします（途切れた場合は自動で自端末に戻ります）</string>

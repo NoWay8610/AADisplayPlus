@@ -91,6 +91,19 @@ class ProjectionCompatibilityTest {
         for (requested in listOf(null, -1, 0, 9)) assertFalse(ProjectionCompatibility.allowProjectionLaunch(false, 8, requested))
     }
 
+    @Test fun multiDisplayLaunchPermissionAllowsOnlyActivePositiveDisplays() {
+        val activeDisplays = setOf(8, 12)
+        assertTrue(ProjectionCompatibility.allowProjectionLaunch(false, activeDisplays, 8))
+        assertTrue(ProjectionCompatibility.allowProjectionLaunch(false, activeDisplays, 12))
+        for (result in listOf(null, true, 0, "false")) {
+            assertFalse(ProjectionCompatibility.allowProjectionLaunch(result, activeDisplays, 8))
+        }
+        for (requested in listOf(null, -1, 0, 9)) {
+            assertFalse(ProjectionCompatibility.allowProjectionLaunch(false, activeDisplays, requested))
+        }
+        assertFalse(ProjectionCompatibility.allowProjectionLaunch(false, setOf(0, -1), 0))
+    }
+
     @Test fun realGroupIdsDetermineRelationship() {
         assertEquals("shared", ProjectionCompatibility.groupRelationship(0, 0))
         assertEquals("independent", ProjectionCompatibility.groupRelationship(4, 0))

@@ -150,7 +150,7 @@ object AndroidHook : BaseHook() {
                 val requestedDisplay = if (taskAreaDisplayId == null) param.args.getOrNull(2) as? Int else {
                     runCatching { taskAreaDisplayId.invoke(param.args.getOrNull(2)) as? Int }.getOrNull()
                 }
-                if (ProjectionCompatibility.allowProjectionLaunch(param.result, CoreManagerService.getDisplayId(), requestedDisplay)) {
+                if (ProjectionCompatibility.allowProjectionLaunch(param.result, CoreManagerService.getDisplayIds(), requestedDisplay)) {
                     param.result = true
                 }
             }
@@ -316,7 +316,9 @@ object AndroidHook : BaseHook() {
                         }
                         val packageName = (param.args[0] as String).substringBeforeLast(":")
                         if (appInitUseDisplay.containsKey(packageName)) {
-                            val densityDpi = CoreManagerService.getDensityDpi()
+                            val densityDpi = appInitUseDisplay[packageName]?.let {
+                                CoreManagerService.getDensityDpiForDisplay(it)
+                            } ?: CoreManagerService.getDensityDpi()
                             if (densityDpi != 0) {
                                 configuration.densityDpi = densityDpi
                             }
