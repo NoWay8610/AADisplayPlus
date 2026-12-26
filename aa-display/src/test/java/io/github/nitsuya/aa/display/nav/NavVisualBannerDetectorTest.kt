@@ -1131,4 +1131,102 @@ class NavVisualBannerDetectorTest {
             assertTrue(prepared.pixels.any { it == 0xFF000000.toInt() })
         }
     }
+
+    @Test
+    fun `detectBlueBanner detects full-width and near-full-width banner in 30 percent portrait sub-pane`() {
+        val cases = listOf(
+            // (scanW, scanH, relW, topRatio, heightRatio)
+            listOf(192, 320, 0.92f, 0.72f, 0.068f),
+            listOf(192, 320, 1.00f, 0.72f, 0.068f),
+            listOf(192, 320, 1.00f, 0.84f, 0.070f),
+            listOf(320, 531, 0.92f, 0.72f, 0.068f),
+            listOf(320, 531, 1.00f, 0.84f, 0.070f),
+        )
+        for (c in cases) {
+            val w = c[0] as Int
+            val h = c[1] as Int
+            val relW = c[2] as Float
+            val topRatio = c[3] as Float
+            val heightRatio = c[4] as Float
+            val pixels = IntArray(w * h) { mapBgColor }
+            val bRight = (w * relW).toInt().coerceAtMost(w)
+            val bTop = (h * topRatio).toInt()
+            val bBottom = (bTop + (h * heightRatio).toInt()).coerceAtMost(h)
+            drawSyntheticBanner(pixels, w, h, 0, bTop, bRight, bBottom)
+
+            val detected = NavVisualBannerDetector.detectBlueBanner(pixels, w, h)
+            assertNotNull("Expected banner for ${w}x${h} relW=$relW top=$topRatio", detected)
+            detected!!
+            assertTrue("Expected right >= 0.90f, got ${detected.bounds.right}", detected.bounds.right >= 0.90f)
+        }
+
+        // Sparse roadless full-width banner (~0.6% white ratio) with slender straight arrow
+        val w = 320
+        val h = 531
+        val sparsePixels = IntArray(w * h) { mapBgColor }
+        val bTop = 446
+        val bBottom = 482
+        val bh = bBottom - bTop
+        fillRect(sparsePixels, w, h, 0, bTop, w, bBottom, guidanceBlue)
+        // Slender straight arrow (4px shaft + 8px arrowhead -> 8px >= minArrowCols)
+        fillRect(sparsePixels, w, h, 16, bTop + 10, 20, bBottom - 6, pureWhite)
+        fillRect(sparsePixels, w, h, 12, bTop + 6, 20, bTop + 11, pureWhite)
+        // Short distance block after narrow gap (20..24 -> 4px >= minGapPx)
+        fillRect(sparsePixels, w, h, 24, bTop + 14, 34, bTop + 20, pureWhite)
+
+        val sparseDetected = NavVisualBannerDetector.detectBlueBanner(sparsePixels, w, h)
+        assertNotNull("Expected sparse full-width roadless banner detection", sparseDetected)
+        val bannerSlice = cropPixels(sparsePixels, w, PixelBounds(0, bTop, w, bBottom))
+        val splitX = NavVisualBannerDetector.findArrowTextSplitX(bannerSlice, w, bh)
+        assertTrue("Expected splitX inside gap [20..24], got $splitX", splitX in 20..24)
+    }
+
+    @Test
+    fun `detectBlueBanners returns multiple candidates when blue button and wide guidance banner coexist`() {
+        val w = 192
+        val h = 320
+        val pixels = IntArray(w * h) { mapBgColor }
+        // Small floating blue button with high white ratio (could score well alone)
+        drawSyntheticBanner(pixels, w, h, 120, 40, 184, 72)
+        // Full-width guidance banner near bottom
+        drawSyntheticBanner(pixels, w, h, 0, 260, w, 286)
+
+        val candidates = NavVisualBannerDetector.detectBlueBanners(pixels, w, h, maxCandidates = 3)
+        assertTrue("Expected at least 2 candidates, got ${candidates.size}", candidates.size >= 2)
+        assertTrue(
+            "Expected wide guidance banner among candidates",
+            candidates.any { (it.bounds.right - it.bounds.left) >= 0.90f && it.bounds.top >= 0.75f },
+        )
+    }
+
+    @Test
+    fun `detectYahooTopBanner detects banner below 3dp active pane indicator in portrait sub-pane`() {
+        val w = 180
+        val h = 320
+        val activeIndicatorCyan = 0xFF4FC3F7.toInt()
+        val yahooBlue = 0xFF01388B.toInt()
+        val yahooGreen = 0xFF005703.toInt()
+        for ((bg, expectedTheme) in listOf(
+            yahooBlue to YahooBannerTheme.LOCAL_BLUE,
+            yahooGreen to YahooBannerTheme.HIGHWAY_GREEN,
+        )) {
+            val pixels = IntArray(w * h) { mapBgColor }
+            // 3px top active-pane indicator
+            fillRect(pixels, w, h, 0, 0, w, 3, activeIndicatorCyan)
+            // Yahoo top bar underneath indicator
+            fillRect(pixels, w, h, 0, 3, w, 27, bg)
+            fillRect(pixels, w, h, 0, 3, 30, 39, bg)
+            // Straight arrow and text (~30% of span width to match realistic glyph density)
+            fillRect(pixels, w, h, 12, 12, 17, 32, pureWhite)
+            fillRect(pixels, w, h, 8, 9, 21, 14, pureWhite)
+            fillRect(pixels, w, h, 42, 10, 88, 20, pureWhite)
+
+            val detected = NavVisualBannerDetector.detectYahooTopBanner(pixels, w, h)
+            assertNotNull("Expected Yahoo banner below indicator for $expectedTheme", detected)
+            detected!!
+            assertEquals(expectedTheme, detected.theme)
+            assertTrue("Expected arrowRect.right > arrowRect.left", detected.arrowRect.right > detected.arrowRect.left)
+            assertTrue("Expected textRect.left > arrowRect.right", detected.textRect.left > detected.arrowRect.right)
+        }
+    }
 }

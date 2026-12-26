@@ -33,6 +33,18 @@
         <item>right</item>
     </string-array>
 
+    <string-array name="sysbar_button_order_keys">
+        <item>Split / Back / Tasks / Home</item>
+        <item>Split / Back / Home / Tasks</item>
+        <item>Split / Tasks / Home / Back</item>
+    </string-array>
+
+    <string-array name="sysbar_button_order_values">
+        <item>split_back_recent_home</item>
+        <item>split_back_home_recent</item>
+        <item>split_recent_home_back</item>
+    </string-array>
+
     <string-array name="car_gps_override_mode_keys">
         <item>System injection (non-mock, recommended)</item>
         <item>Mock Location (Developer Options)</item>

@@ -269,11 +269,7 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     }
 
     override fun startLauncher() {
-        runIO {
-            mAaVirtualDisplayAdapter?.run {
-                startLauncher()
-            }
-        }
+        startLauncherOnDisplay(getDisplayId())
     }
 
     override fun startActivity(packageName: String, userId: Int) {
@@ -567,6 +563,40 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
         val searchIds = getDisplayIds()
         runIO {
             adapter?.moveOrStartPackage(packageName, userId, searchIds)
+        }
+    }
+
+    override fun startLauncherOnDisplay(displayId: Int) {
+        val adapter = adapterForDisplayId(displayId) ?: mAaVirtualDisplayAdapter ?: return
+        val latestConfig = reloadConfig()
+        val homePkg = AADisplayConfig.HomePackage.get(latestConfig)?.takeIf { it.isNotBlank() } ?: return
+        val searchIds = getDisplayIds()
+        runIO {
+            adapter.moveOrStartPackage(homePkg, 0, searchIds)
+        }
+    }
+
+    override fun getRecentTaskForDisplay(displayId: Int): RecentTask {
+        val adapter = adapterForDisplayId(displayId) ?: mAaVirtualDisplayAdapter
+        return runBlocking(Dispatchers.IO) {
+            adapter?.getRecentTask() ?: RecentTask(emptyList(), emptyList())
+        }
+    }
+
+    override fun moveTaskIdToDisplay(taskId: Int, targetDisplayId: Int) {
+        runIO {
+            if (targetDisplayId <= Display.DEFAULT_DISPLAY) {
+                (mAaVirtualDisplayAdapter ?: mSecondaryVirtualDisplayAdapter)?.moveTaskId(taskId, false)
+            } else {
+                adapterForDisplayId(targetDisplayId)?.moveTaskId(taskId, true)
+            }
+        }
+    }
+
+    override fun moveSecondTaskToFrontOnDisplay(displayId: Int) {
+        val adapter = adapterForDisplayId(displayId) ?: mAaVirtualDisplayAdapter
+        runIO {
+            adapter?.moveSecondTaskToFront()
         }
     }
 }

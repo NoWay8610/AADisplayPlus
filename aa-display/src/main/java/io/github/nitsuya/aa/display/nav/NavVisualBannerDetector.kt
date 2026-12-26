@@ -119,8 +119,8 @@ object NavVisualBannerDetector {
         val xStart = (width * 0.12f).toInt().coerceIn(0, width - 1)
         val xEnd = (width * 0.96f).toInt().coerceIn(xStart + 1, width)
         val spanW = (xEnd - xStart).toFloat()
-        val scanBottom = (height * 0.22f).toInt().coerceIn(8, height)
-        val maxTop = (height * 0.045f).toInt()
+        val scanBottom = (height * 0.28f).toInt().coerceIn(8, height)
+        val maxTop = (height * 0.065f).toInt()
 
         fun matchRow(y: Int): Pair<YahooBannerTheme?, Float> {
             val rowOffset = y * width
@@ -175,7 +175,7 @@ object NavVisualBannerDetector {
 
         val barH = barBottom - barTop + 1
         val relBarH = barH.toFloat() / height.toFloat()
-        if (relBarH !in 0.045f..0.18f) return null
+        if (relBarH !in 0.045f..0.24f) return null
 
         val avgWhiteRatio = whiteSum / rowCount.coerceAtLeast(1)
         if (avgWhiteRatio !in 0.004f..0.45f) return null
@@ -323,12 +323,20 @@ object NavVisualBannerDetector {
         )
     }
 
-    fun detectBlueBanner(pixels: IntArray, width: Int, height: Int): DetectedBanner? {
-        if (width <= 0 || height <= 0 || pixels.size < width * height) return null
+    fun detectBlueBanner(pixels: IntArray, width: Int, height: Int): DetectedBanner? =
+        detectBlueBanners(pixels, width, height, maxCandidates = 1).firstOrNull()
+
+    fun detectBlueBanners(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        maxCandidates: Int = 3,
+    ): List<DetectedBanner> {
+        if (width <= 0 || height <= 0 || pixels.size < width * height) return emptyList()
         val total = width * height
         val visited = BooleanArray(total)
         val queue = IntArray(total)
-        var best: DetectedBanner? = null
+        val candidates = ArrayList<DetectedBanner>(4)
 
         for (startIdx in 0 until total) {
             if (visited[startIdx] || !isGuidanceBlue(pixels[startIdx])) continue
@@ -393,10 +401,10 @@ object NavVisualBannerDetector {
             val aspect = bw.toFloat() / bh.toFloat()
             val centerY = ((minY + maxY + 1) * 0.5f) / height.toFloat()
 
-            if (relW !in 0.12f..0.85f) continue
-            if (relH !in 0.045f..0.22f) continue
-            if (aspect !in 1.4f..10.0f) continue
-            if (centerY > 0.85f) continue
+            if (relW !in 0.12f..1.0f) continue
+            if (relH !in 0.032f..0.32f) continue
+            if (aspect !in 1.15f..14.0f) continue
+            if (centerY > 0.94f) continue
 
             var blueInBox = 0
             var whiteInBox = 0
@@ -418,12 +426,12 @@ object NavVisualBannerDetector {
             val fillRatio = blueRatio + whiteRatio
 
             if (blueRatio < 0.50f) continue
-            if (whiteRatio !in 0.008f..0.45f) continue
+            if (whiteRatio !in 0.005f..0.48f) continue
             if (fillRatio < 0.78f) continue
 
-            val score = fillRatio * 2f + minOf(whiteRatio, 0.25f) * 3f + (1f - centerY) * 0.2f
-            if (best == null || score > best.score) {
-                best = DetectedBanner(
+            val score = fillRatio * 2f + minOf(whiteRatio, 0.25f) * 3f + (1f - centerY) * 0.2f + minOf(relW, 0.75f) * 0.25f
+            candidates.add(
+                DetectedBanner(
                     bounds = NormalizedRect(
                         left = minX.toFloat() / width.toFloat(),
                         top = minY.toFloat() / height.toFloat(),
@@ -433,11 +441,13 @@ object NavVisualBannerDetector {
                     blueRatio = blueRatio,
                     whiteRatio = whiteRatio,
                     score = score,
-                )
-            }
+                ),
+            )
         }
 
-        return best
+        return candidates
+            .sortedByDescending { it.score }
+            .take(maxCandidates.coerceAtLeast(1))
     }
 
     fun trimBannerBounds(pixels: IntArray, width: Int, height: Int): PixelBounds? {
@@ -514,8 +524,8 @@ object NavVisualBannerDetector {
         }
         if (firstWhiteX < 0) return fallbackX
 
-        val minArrowCols = maxOf(3, (bw * 0.03f).toInt())
-        val minGapPx = maxOf(2, (bw * 0.015f).toInt())
+        val minArrowCols = maxOf(3, minOf((bw * 0.03f).toInt(), (bh * 0.20f).toInt()))
+        val minGapPx = maxOf(2, minOf((bw * 0.015f).toInt(), (bh * 0.10f).toInt()))
         val maxGapStartX = (bw * 0.32f).toInt().coerceAtMost(bw - 4)
         val scanLimitX = (bw * 0.36f).toInt().coerceAtMost(bw - 2)
 

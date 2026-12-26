@@ -16,6 +16,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.widget.EditText
 import android.widget.FrameLayout
+import androidx.appcompat.app.AlertDialog
+import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.toBitmap
 import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -24,6 +26,7 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.DialogAppPickerBinding
 import io.github.nitsuya.aa.display.databinding.ItemAppPickerBinding
+import io.github.nitsuya.aa.display.util.BuiltinLauncherPolicy
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -39,7 +42,8 @@ object AppPickerDialog {
         val label: String,
         val packageName: String,
         val icon: Drawable?,
-        val isNone: Boolean = false
+        val isNone: Boolean = false,
+        val isBuiltin: Boolean = false,
     )
 
     data class PackageDisplayInfo(
@@ -52,6 +56,13 @@ object AppPickerDialog {
         val pkg = packageName?.trim().orEmpty()
         if (pkg.isEmpty()) {
             return PackageDisplayInfo(label = null, packageName = "", icon = null)
+        }
+        if (BuiltinLauncherPolicy.isBuiltinLauncher(pkg)) {
+            return PackageDisplayInfo(
+                label = context.getString(R.string.app_picker_builtin_launcher_title),
+                packageName = BuiltinLauncherPolicy.BUILTIN_LAUNCHER_VALUE,
+                icon = ContextCompat.getDrawable(context, R.drawable.ic_builtin_launcher_24),
+            )
         }
         val lookupPkg = pkg.substringBefore("/").trim()
         val pm = context.packageManager
@@ -80,6 +91,15 @@ object AppPickerDialog {
         if (display.packageName.isEmpty()) {
             return context.getString(R.string.app_picker_not_set)
         }
+        if (BuiltinLauncherPolicy.isBuiltinLauncher(display.packageName)) {
+            return SpannableStringBuilder().apply {
+                append(display.label ?: context.getString(R.string.app_picker_builtin_launcher_title))
+                append("\n")
+                val summaryStart = length
+                append(context.getString(R.string.app_picker_builtin_launcher_summary))
+                setSpan(RelativeSizeSpan(0.85f), summaryStart, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            }
+        }
         if (!display.label.isNullOrBlank()) {
             return SpannableStringBuilder().apply {
                 append(display.label)
@@ -100,6 +120,7 @@ object AppPickerDialog {
         title: CharSequence,
         currentPackage: String?,
         allowEmpty: Boolean = true,
+        allowBuiltinLauncher: Boolean = false,
         onSelected: (String) -> Unit
     ) {
         val binding = DialogAppPickerBinding.inflate(LayoutInflater.from(context))
@@ -159,7 +180,81 @@ object AppPickerDialog {
 
         scope.launch {
             val loaded = withContext(Dispatchers.IO) {
-                loadApps(context, allowEmpty)
+                loadApps(context, allowEmpty, allowBuiltinLauncher)
+            }
+            allEntries = loaded
+            binding.progressBar.visibility = View.GONE
+            applyFilter(binding.etSearch.text?.toString().orEmpty())
+        }
+    }
+
+    fun showMultiSelect(
+        context: Context,
+        title: CharSequence,
+        selectedPackages: Collection<String>,
+        onConfirmed: (List<String>) -> Unit,
+    ) {
+        val binding = DialogAppPickerBinding.inflate(LayoutInflater.from(context))
+        val selectedSet = LinkedHashSet<String>(BuiltinLauncherPolicy.parsePackageList(BuiltinLauncherPolicy.serializePackageList(selectedPackages)))
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+        var allEntries: List<AppEntry> = emptyList()
+
+        val adapter = MultiSelectAppListAdapter(selectedSet)
+        binding.rvApps.layoutManager = LinearLayoutManager(context)
+        binding.rvApps.adapter = adapter
+
+        fun applyFilter(queryText: String) {
+            if (binding.progressBar.visibility == View.VISIBLE) return
+            val q = queryText.trim().lowercase(Locale.ROOT)
+            val filtered = if (q.isEmpty()) {
+                allEntries
+            } else {
+                allEntries.filter { entry ->
+                    entry.label.lowercase(Locale.ROOT).contains(q) ||
+                        entry.packageName.lowercase(Locale.ROOT).contains(q)
+                }
+            }
+            adapter.submitList(filtered)
+            if (filtered.isEmpty()) {
+                binding.rvApps.visibility = View.GONE
+                binding.tvEmpty.visibility = View.VISIBLE
+            } else {
+                binding.tvEmpty.visibility = View.GONE
+                binding.rvApps.visibility = View.VISIBLE
+            }
+        }
+
+        binding.etSearch.doAfterTextChanged { editable ->
+            applyFilter(editable?.toString().orEmpty())
+        }
+
+        val dialog = MaterialAlertDialogBuilder(context)
+            .setTitle(title)
+            .setView(binding.root)
+            .setNegativeButton(android.R.string.cancel, null)
+            .setNeutralButton(R.string.app_picker_clear_selection, null)
+            .setPositiveButton(android.R.string.ok) { _, _ ->
+                onConfirmed(selectedSet.toList())
+            }
+            .create()
+
+        dialog.setOnDismissListener {
+            scope.cancel()
+        }
+
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener {
+            selectedSet.clear()
+            adapter.notifyDataSetChanged()
+        }
+
+        scope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val base = loadApps(context, allowEmpty = false, allowBuiltinLauncher = false, launcherOnly = true)
+                val selectedItems = base.filter { selectedSet.contains(it.packageName) }
+                val unselectedItems = base.filter { !selectedSet.contains(it.packageName) }
+                selectedItems + unselectedItems
             }
             allEntries = loaded
             binding.progressBar.visibility = View.GONE
@@ -200,14 +295,23 @@ object AppPickerDialog {
             .show()
     }
 
-    private fun loadApps(context: Context, allowEmpty: Boolean): List<AppEntry> {
+    private fun loadApps(
+        context: Context,
+        allowEmpty: Boolean,
+        allowBuiltinLauncher: Boolean = false,
+        launcherOnly: Boolean = false,
+    ): List<AppEntry> {
         val pm = context.packageManager
         val byPackage = LinkedHashMap<String, AppEntry>()
 
-        val queries = listOf(
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
-            Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-        )
+        val queries = if (launcherOnly) {
+            listOf(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER))
+        } else {
+            listOf(
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER),
+                Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            )
+        }
 
         for (intent in queries) {
             val resolved: List<ResolveInfo> = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -234,15 +338,24 @@ object AppPickerDialog {
             if (cmp != 0) cmp else a.packageName.compareTo(b.packageName)
         }
 
-        if (!allowEmpty) return sorted
-
-        val noneEntry = AppEntry(
-            label = context.getString(R.string.app_picker_none_title),
-            packageName = "",
-            icon = null,
-            isNone = true
-        )
-        return listOf(noneEntry) + sorted
+        val header = ArrayList<AppEntry>(2)
+        if (allowBuiltinLauncher) {
+            header += AppEntry(
+                label = context.getString(R.string.app_picker_builtin_launcher_title),
+                packageName = BuiltinLauncherPolicy.BUILTIN_LAUNCHER_VALUE,
+                icon = ContextCompat.getDrawable(context, R.drawable.ic_builtin_launcher_24),
+                isBuiltin = true,
+            )
+        }
+        if (allowEmpty) {
+            header += AppEntry(
+                label = context.getString(R.string.app_picker_none_title),
+                packageName = "",
+                icon = null,
+                isNone = true
+            )
+        }
+        return if (header.isEmpty()) sorted else header + sorted
     }
 
     private class AppListAdapter(
@@ -270,6 +383,10 @@ object AppPickerDialog {
                 holder.binding.ivIcon.setImageDrawable(null)
                 holder.binding.ivIcon.visibility = View.INVISIBLE
                 holder.binding.tvPackage.text = context.getString(R.string.app_picker_none_summary)
+            } else if (item.isBuiltin) {
+                holder.binding.ivIcon.visibility = View.VISIBLE
+                holder.binding.ivIcon.setImageDrawable(item.icon)
+                holder.binding.tvPackage.text = context.getString(R.string.app_picker_builtin_launcher_summary)
             } else {
                 holder.binding.ivIcon.visibility = View.VISIBLE
                 holder.binding.ivIcon.setImageDrawable(item.icon)
@@ -278,6 +395,49 @@ object AppPickerDialog {
             val isSelected = item.packageName == selectedPackage
             holder.binding.ivSelected.visibility = if (isSelected) View.VISIBLE else View.GONE
             holder.itemView.setOnClickListener { onClick(item) }
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        class ViewHolder(val binding: ItemAppPickerBinding) : RecyclerView.ViewHolder(binding.root)
+    }
+
+    private class MultiSelectAppListAdapter(
+        private val selectedSet: LinkedHashSet<String>,
+    ) : RecyclerView.Adapter<MultiSelectAppListAdapter.ViewHolder>() {
+
+        private var items: List<AppEntry> = emptyList()
+
+        fun submitList(newItems: List<AppEntry>) {
+            items = newItems
+            notifyDataSetChanged()
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
+            val binding = ItemAppPickerBinding.inflate(LayoutInflater.from(parent.context), parent, false)
+            return ViewHolder(binding)
+        }
+
+        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            val item = items[position]
+            holder.binding.tvLabel.text = item.label
+            holder.binding.ivIcon.visibility = View.VISIBLE
+            holder.binding.ivIcon.setImageDrawable(item.icon)
+            holder.binding.tvPackage.text = item.packageName
+            holder.binding.ivSelected.visibility = if (selectedSet.contains(item.packageName)) View.VISIBLE else View.GONE
+            holder.itemView.setOnClickListener {
+                if (selectedSet.contains(item.packageName)) {
+                    selectedSet.remove(item.packageName)
+                } else {
+                    selectedSet.add(item.packageName)
+                }
+                val adapterPos = holder.bindingAdapterPosition
+                if (adapterPos != RecyclerView.NO_POSITION) {
+                    notifyItemChanged(adapterPos)
+                } else {
+                    notifyDataSetChanged()
+                }
+            }
         }
 
         override fun getItemCount(): Int = items.size

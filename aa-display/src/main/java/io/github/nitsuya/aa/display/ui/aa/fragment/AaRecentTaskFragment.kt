@@ -1,5 +1,7 @@
 package io.github.nitsuya.aa.display.ui.aa.fragment
 
+import android.os.Bundle
+import android.view.Display
 import android.view.MotionEvent
 import androidx.recyclerview.widget.GridLayoutManager
 import io.github.duzhaokun123.template.bases.BaseFragment
@@ -15,18 +17,41 @@ import kotlin.math.abs
 class AaRecentTaskFragment: BaseFragment<FragmentAaRecentTaskBinding>(FragmentAaRecentTaskBinding::class.java){
     companion object {
         const val TAG = "AADisplay_AaRecentTaskFragment"
+        const val ARG_TARGET_DISPLAY_ID = "target_display_id"
+        const val RESULT_KEY_TASK_CHANGED = "recent_task_changed"
+        const val RESULT_EXTRA_DISPLAY_ID = "display_id"
+    }
+
+    private var targetDisplayId: Int = Display.INVALID_DISPLAY
+
+    private fun notifyTaskChanged() {
+        if (targetDisplayId > Display.DEFAULT_DISPLAY) {
+            parentFragmentManager.setFragmentResult(
+                RESULT_KEY_TASK_CHANGED,
+                Bundle().apply { putInt(RESULT_EXTRA_DISPLAY_ID, targetDisplayId) },
+            )
+        }
     }
 
     override fun initViews() {
+        targetDisplayId = arguments?.getInt(ARG_TARGET_DISPLAY_ID, Display.INVALID_DISPLAY) ?: Display.INVALID_DISPLAY
         baseBinding.rvRecentTaskLeft.apply {
             layoutManager = GridLayoutManager(context, 2)
-            adapter = DisplayRecyclerViewAdapter(this){
+            adapter = DisplayRecyclerViewAdapter(
+                recyclerView = this,
+                targetDisplayId = targetDisplayId,
+                onTaskChanged = ::notifyTaskChanged,
+            ){
                 AaDisplayActivityKt.hideRecentTask(parentFragmentManager)
             }
         }
         baseBinding.rvRecentTaskRight.apply {
             layoutManager = GridLayoutManager(context, 2)
-            adapter = DisplayRecyclerViewAdapter(this){
+            adapter = DisplayRecyclerViewAdapter(
+                recyclerView = this,
+                targetDisplayId = targetDisplayId,
+                onTaskChanged = ::notifyTaskChanged,
+            ){
                 AaDisplayActivityKt.hideRecentTask(parentFragmentManager)
             }.apply {
                 otherAdapter = (baseBinding.rvRecentTaskLeft.adapter as DisplayRecyclerViewAdapter).also {
@@ -58,10 +83,15 @@ class AaRecentTaskFragment: BaseFragment<FragmentAaRecentTaskBinding>(FragmentAa
     override fun onResume() {
         super.onResume()
         runIO {
-            CoreApi.recentTask?.also { recentTask ->
+            val recentTask = if (targetDisplayId > Display.DEFAULT_DISPLAY) {
+                CoreApi.getRecentTaskForDisplay(targetDisplayId)
+            } else {
+                CoreApi.recentTask
+            }
+            recentTask?.also { task ->
                 runMain {
-                    (baseBinding.rvRecentTaskLeft.adapter as DisplayRecyclerViewAdapter)?.setItems(recentTask.virtualDisplay)
-                    (baseBinding.rvRecentTaskRight.adapter as DisplayRecyclerViewAdapter)?.setItems(recentTask.mainDisplay)
+                    (baseBinding.rvRecentTaskLeft.adapter as DisplayRecyclerViewAdapter)?.setItems(task.virtualDisplay)
+                    (baseBinding.rvRecentTaskRight.adapter as DisplayRecyclerViewAdapter)?.setItems(task.mainDisplay)
                 }
             }
         }

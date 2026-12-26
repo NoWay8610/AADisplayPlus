@@ -16,6 +16,7 @@ sealed class AADisplayConfig<T>(val key: String) {
 
     object LauncherPackage: StringConfig("LauncherPackage", "com.autonavi.amapauto")
     object HomePackage: StringConfig("HomePackage", "com.ss.squarehome2")
+    object BuiltinLauncherApps: ArrayStringConfig("BuiltinLauncherApps")
     object AutoOpen: BooleanConfig("AutoOpen", true)
     object VirtualDisplayDpi: IntConfig("VirtualDisplayDpi", 0)
     object VirtualDisplayWidth: IntConfig("VirtualDisplayWidth", 0)
@@ -39,7 +40,9 @@ sealed class AADisplayConfig<T>(val key: String) {
     object MediaBarPosition: StringConfig("MediaBarPosition", "bottom")
     object MediaBarRestorePlaybackModes: BooleanConfig("MediaBarRestorePlaybackModes", true)
     object PseudoSplitScreenEnabled: BooleanConfig("PseudoSplitScreenEnabled", false)
+    object PseudoSplitScreenRememberState: BooleanConfig("PseudoSplitScreenRememberState", false)
     object PseudoSplitScreenSide: StringConfig("PseudoSplitScreenSide", SplitPaneSide.LEFT.configValue)
+    object SysbarButtonOrder: StringConfig("SysbarButtonOrder", io.github.nitsuya.aa.display.util.SysbarButtonOrder.SPLIT_BACK_RECENT_HOME.configValue)
     object CarGpsOverrideEnabled: BooleanConfig("CarGpsOverrideEnabled", false)
     object CarGpsOverrideMode: StringConfig("CarGpsOverrideMode", "system")
     object CarGpsStaleTimeoutSec: IntConfig("CarGpsStaleTimeoutSec", CarGpsPolicy.DEFAULT_STALE_TIMEOUT_SEC)

@@ -27,6 +27,12 @@
             app:summary="@string/pref_home_package_summary"
             app:iconSpaceReserved="false"/>
 
+        <Preference
+            app:key="BuiltinLauncherApps"
+            app:title="@string/pref_builtin_launcher_apps_title"
+            app:summary="@string/pref_builtin_launcher_apps_summary_empty"
+            app:iconSpaceReserved="false"/>
+
         <rikka.material.preference.MaterialSwitchPreference
             app:defaultValue="true"
             app:key="ScreenOffReplaceLockScreen"
@@ -90,6 +96,15 @@
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
+        <ListPreference
+            app:key="SysbarButtonOrder"
+            app:defaultValue="split_back_recent_home"
+            app:title="@string/pref_sysbar_button_order_title"
+            app:entries="@array/sysbar_button_order_keys"
+            app:entryValues="@array/sysbar_button_order_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
     </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
 
     <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
@@ -138,7 +153,13 @@
             app:defaultValue="false"
             app:key="PseudoSplitScreenEnabled"
             app:title="@string/pref_pseudo_split_screen_enabled_title"
-            app:summary="@string/pref_pseudo_split_screen_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="PseudoSplitScreenRememberState"
+            app:title="@string/pref_pseudo_split_screen_remember_state_title"
+            app:summary="@string/pref_pseudo_split_screen_remember_state_summary"
             app:iconSpaceReserved="false"/>
 
         <ListPreference

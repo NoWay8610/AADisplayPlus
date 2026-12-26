@@ -16,6 +16,12 @@
         <item>右</item>
     </string-array>
 
+    <string-array name="sysbar_button_order_keys">
+        <item>分割・戻る・タスク・HOME</item>
+        <item>分割・戻る・HOME・タスク</item>
+        <item>分割・タスク・HOME・戻る</item>
+    </string-array>
+
     <string-array name="car_gps_override_mode_keys">
         <item>システム注入（非モック・仮の現在地不要）</item>
         <item>仮の現在地（Mock Location）</item>

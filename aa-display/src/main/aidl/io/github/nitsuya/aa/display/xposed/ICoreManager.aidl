@@ -49,4 +49,8 @@ interface ICoreManager {
     void pressKeyOnDisplay(int displayId, int action);
     void startActivityOnDisplay(int displayId, String packageName, int userId);
     void moveOrStartPackageOnDisplay(int displayId, String packageName, int userId);
+    void startLauncherOnDisplay(int displayId);
+    RecentTask getRecentTaskForDisplay(int displayId);
+    void moveTaskIdToDisplay(int taskId, int targetDisplayId);
+    void moveSecondTaskToFrontOnDisplay(int displayId);
 }

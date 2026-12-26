@@ -183,6 +183,22 @@ object CoreManager : ICoreManager, DeathRecipient {
         getService()?.moveOrStartPackageOnDisplay(displayId, packageName, userId)
     }
 
+    override fun startLauncherOnDisplay(displayId: Int) {
+        getService()?.startLauncherOnDisplay(displayId)
+    }
+
+    override fun getRecentTaskForDisplay(displayId: Int): RecentTask? {
+        return getService()?.getRecentTaskForDisplay(displayId)
+    }
+
+    override fun moveTaskIdToDisplay(taskId: Int, targetDisplayId: Int) {
+        getService()?.moveTaskIdToDisplay(taskId, targetDisplayId)
+    }
+
+    override fun moveSecondTaskToFrontOnDisplay(displayId: Int) {
+        getService()?.moveSecondTaskToFrontOnDisplay(displayId)
+    }
+
     private fun getService(): ICoreManager? {
         if (service != null) return service
         val pm = ServiceManager.getService("package")

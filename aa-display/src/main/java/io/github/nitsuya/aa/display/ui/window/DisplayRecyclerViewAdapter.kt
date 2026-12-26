@@ -1,6 +1,7 @@
 package io.github.nitsuya.aa.display.ui.window
 
 import androidx.recyclerview.widget.RecyclerView
+import android.view.Display
 import android.view.LayoutInflater
 import android.view.ViewGroup
 import androidx.constraintlayout.widget.ConstraintSet
@@ -14,6 +15,8 @@ import io.github.nitsuya.aa.display.model.RecentTaskInfo
 
 class DisplayRecyclerViewAdapter(
       private val recyclerView: RecyclerView
+    , private val targetDisplayId: Int = Display.INVALID_DISPLAY
+    , private val onTaskChanged: (() -> Unit)? = null
     , private val onExit: (() -> Unit)
 ) : RecyclerView.Adapter<DisplayRecyclerViewAdapter.ViewHolder>(){
 
@@ -58,6 +61,7 @@ class DisplayRecyclerViewAdapter(
         arrayOf(holder.binding.tvName, holder.binding.ivIcon, holder.binding.ivSnapshot).forEach {
             it.setOnClickListener {
                 CoreApi.moveTaskToFront(item.taskId)
+                onTaskChanged?.invoke()
                 onExit()
             }
         }
@@ -118,16 +122,27 @@ class DisplayRecyclerViewAdapter(
             if(recyclerView.id == R.id.rv_recent_task_left){
                 if (direction == ItemTouchHelper.LEFT) {
                     CoreApi.removeTask(item.taskId)
+                    onTaskChanged?.invoke()
                 } else if (direction == ItemTouchHelper.RIGHT) {
                     otherAdapter.addItem(item)
-                    CoreApi.moveTaskId(item.taskId, false)
+                    if (targetDisplayId > Display.DEFAULT_DISPLAY) {
+                        CoreApi.moveTaskIdToDisplay(item.taskId, Display.DEFAULT_DISPLAY)
+                    } else {
+                        CoreApi.moveTaskId(item.taskId, false)
+                    }
+                    onTaskChanged?.invoke()
                 }
             } else if(recyclerView.id == R.id.rv_recent_task_right){
                 if (direction == ItemTouchHelper.RIGHT) {
                     CoreApi.removeTask(item.taskId)
                 } else if (direction == ItemTouchHelper.LEFT) {
                     otherAdapter.addItem(item)
-                    CoreApi.moveTaskId(item.taskId, true)
+                    if (targetDisplayId > Display.DEFAULT_DISPLAY) {
+                        CoreApi.moveTaskIdToDisplay(item.taskId, targetDisplayId)
+                    } else {
+                        CoreApi.moveTaskId(item.taskId, true)
+                    }
+                    onTaskChanged?.invoke()
                 }
             }
         }

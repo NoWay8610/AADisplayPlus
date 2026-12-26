@@ -24,6 +24,7 @@ import io.github.nitsuya.aa.display.model.RecentTask
 import io.github.nitsuya.aa.display.model.RecentTaskInfo
 import io.github.nitsuya.aa.display.service.ShellManagerService
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.BuiltinLauncherPolicy
 import io.github.nitsuya.aa.display.util.ProjectionCompatibility
 import io.github.nitsuya.aa.display.util.ProjectionLifecycle
 import io.github.nitsuya.aa.display.util.ProjectionInput
@@ -76,7 +77,9 @@ class AaVirtualDisplayAdapter(
     private var mLauncherPackage = AADisplayConfig.LauncherPackage.get(CoreManagerService.config)
     
     /** Home package name: the app package to launch when Home key is pressed */
-    private var mHomePackage = AADisplayConfig.HomePackage.get(CoreManagerService.config)
+    private var mHomePackage = BuiltinLauncherPolicy.resolveLaunchableHomePackage(
+        AADisplayConfig.HomePackage.get(CoreManagerService.config),
+    )
     
     /** Task ID of the Home package */
     private var mHomeTaskId: Int? = null
@@ -415,7 +418,9 @@ class AaVirtualDisplayAdapter(
         mDensityDpi = densityDpi
         // Reload configuration
         mLauncherPackage = AADisplayConfig.LauncherPackage.get(CoreManagerService.config)
-        mHomePackage = AADisplayConfig.HomePackage.get(CoreManagerService.config)
+        mHomePackage = BuiltinLauncherPolicy.resolveLaunchableHomePackage(
+            AADisplayConfig.HomePackage.get(CoreManagerService.config),
+        )
         policiesConfirmedForDisplayId = Display.INVALID_DISPLAY
         applyDisplayPoliciesWithRetry()
     }
@@ -434,11 +439,32 @@ class AaVirtualDisplayAdapter(
             tryOrNull { Instances.iActivityTaskManager.unregisterTaskStackListener(mTaskStackListener) }
         }
         if (displayId > Display.DEFAULT_DISPLAY) tryOrNull {
+            val latestConfig = CoreManagerService.config ?: config
+            val currentHome = BuiltinLauncherPolicy.resolveLaunchableHomePackage(
+                AADisplayConfig.HomePackage.get(latestConfig),
+            ) ?: mHomePackage
+            val currentLauncher = AADisplayConfig.LauncherPackage.get(latestConfig) ?: mLauncherPackage
             Instances.iActivityTaskManager.apply {
-                getAllRootTaskInfosOnDisplay(displayId).forEach{ task ->
-                    removeTask(task.taskId)
-                    task.topActivity?.packageName.let { pkgName ->
-                        Instances.activityManagerHidden.forceStopPackageAsUser(pkgName, task.getObjectAs("userId", Int::class.javaPrimitiveType) as Int)
+                getAllRootTaskInfosOnDisplay(displayId).forEach { task ->
+                    val topPkg = task.topActivity?.packageName
+                    val basePkg = task.baseActivity?.packageName
+                    val pkgName = topPkg ?: basePkg
+                    val isProtected = isSecondary && (
+                        (currentHome != null && (topPkg == currentHome || basePkg == currentHome)) ||
+                            (currentLauncher != null && (topPkg == currentLauncher || basePkg == currentLauncher))
+                        )
+                    if (isProtected) {
+                        val fallbackDisplayId = CoreManagerService.getDisplayId()
+                            .takeIf { it > Display.DEFAULT_DISPLAY && it != displayId }
+                            ?: Display.DEFAULT_DISPLAY
+                        log(TAG, "onDestroy(secondary): preserving protected task ${task.taskId} ($pkgName) -> displayId=$fallbackDisplayId")
+                        runCatching { moveRootTaskToDisplay(task.taskId, fallbackDisplayId) }
+                            .onFailure { log(TAG, "onDestroy(secondary): failed to rescue task ${task.taskId}", it) }
+                    } else {
+                        removeTask(task.taskId)
+                        if (pkgName != null) {
+                            Instances.activityManagerHidden.forceStopPackageAsUser(pkgName, task.getObjectAs("userId", Int::class.javaPrimitiveType) as Int)
+                        }
                     }
                 }
             }
@@ -720,6 +746,9 @@ class AaVirtualDisplayAdapter(
     fun moveSecondTaskToFront(){
         if(mDisplayId == Display.INVALID_DISPLAY)
             return
+        mHomePackage = BuiltinLauncherPolicy.resolveLaunchableHomePackage(
+            AADisplayConfig.HomePackage.get(CoreManagerService.config ?: config),
+        )
         val allRootTaskInfosOnDisplay = Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(mDisplayId).filter { i -> i.topActivity != null }
         if(allRootTaskInfosOnDisplay.size < 2){
             return
@@ -754,6 +783,9 @@ class AaVirtualDisplayAdapter(
      * Filter out ignored package names and Home package app
      */
     private fun recentTaskInfo(displayId: Int): List<RecentTaskInfo> {
+        mHomePackage = BuiltinLauncherPolicy.resolveLaunchableHomePackage(
+            AADisplayConfig.HomePackage.get(CoreManagerService.config ?: config),
+        )
         val allRootTaskInfosOnDisplay = Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(displayId)
         log(TAG, "RecentTask $displayId, ${allRootTaskInfosOnDisplay.size}")
         return allRootTaskInfosOnDisplay

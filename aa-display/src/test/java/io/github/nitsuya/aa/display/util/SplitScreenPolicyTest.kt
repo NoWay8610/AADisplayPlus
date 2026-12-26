@@ -94,10 +94,226 @@ class SplitScreenPolicyTest {
     }
 
     @Test
-    fun isSplitFeatureActiveRequiresBothPseudoSplitAndMediaBar() {
+    fun isSplitFeatureActiveDependsOnlyOnPseudoSplitEnabled() {
         assertTrue(SplitScreenPolicy.isSplitFeatureActive(pseudoSplitEnabled = true, mediaBarEnabled = true))
-        assertFalse(SplitScreenPolicy.isSplitFeatureActive(pseudoSplitEnabled = true, mediaBarEnabled = false))
+        assertTrue(SplitScreenPolicy.isSplitFeatureActive(pseudoSplitEnabled = true, mediaBarEnabled = false))
+        assertTrue(SplitScreenPolicy.isSplitFeatureActive(pseudoSplitEnabled = true))
         assertFalse(SplitScreenPolicy.isSplitFeatureActive(pseudoSplitEnabled = false, mediaBarEnabled = true))
         assertFalse(SplitScreenPolicy.isSplitFeatureActive(pseudoSplitEnabled = false, mediaBarEnabled = false))
+    }
+
+    @Test
+    fun canSwapMainAndSubRequiresActiveFeatureSplitEnabledAndValidSecondaryDisplay() {
+        assertTrue(
+            SplitScreenPolicy.canSwapMainAndSub(
+                pseudoSplitFeatureActive = true,
+                splitEnabled = true,
+                secondaryDisplayId = 9,
+            ),
+        )
+        assertFalse(
+            SplitScreenPolicy.canSwapMainAndSub(
+                pseudoSplitFeatureActive = false,
+                splitEnabled = true,
+                secondaryDisplayId = 9,
+            ),
+        )
+        assertFalse(
+            SplitScreenPolicy.canSwapMainAndSub(
+                pseudoSplitFeatureActive = true,
+                splitEnabled = false,
+                secondaryDisplayId = 9,
+            ),
+        )
+        assertFalse(
+            SplitScreenPolicy.canSwapMainAndSub(
+                pseudoSplitFeatureActive = true,
+                splitEnabled = true,
+                secondaryDisplayId = 0,
+            ),
+        )
+        assertFalse(
+            SplitScreenPolicy.canSwapMainAndSub(
+                pseudoSplitFeatureActive = true,
+                splitEnabled = true,
+                secondaryDisplayId = -1,
+            ),
+        )
+    }
+
+    @Test
+    fun paneSlotPlacementReflectsSplitEnabledAndSwappedState() {
+        assertFalse(SplitScreenPolicy.isPrimaryInSubSlot(splitEnabled = false, splitSwapped = false))
+        assertFalse(SplitScreenPolicy.isPrimaryInSubSlot(splitEnabled = false, splitSwapped = true))
+        assertFalse(SplitScreenPolicy.isPrimaryInSubSlot(splitEnabled = true, splitSwapped = false))
+        assertTrue(SplitScreenPolicy.isPrimaryInSubSlot(splitEnabled = true, splitSwapped = true))
+
+        assertTrue(SplitScreenPolicy.isSecondaryInSubSlot(splitEnabled = false, splitSwapped = false))
+        assertTrue(SplitScreenPolicy.isSecondaryInSubSlot(splitEnabled = false, splitSwapped = true))
+        assertTrue(SplitScreenPolicy.isSecondaryInSubSlot(splitEnabled = true, splitSwapped = false))
+        assertFalse(SplitScreenPolicy.isSecondaryInSubSlot(splitEnabled = true, splitSwapped = true))
+    }
+
+    @Test
+    fun computePaneDpiScalesOnlyForSubPane() {
+        assertEquals(157, SplitScreenPolicy.computePaneDpi(widthPx = 354, baseDpi = 240, isSubPane = true))
+        assertEquals(240, SplitScreenPolicy.computePaneDpi(widthPx = 354, baseDpi = 240, isSubPane = false))
+        assertEquals(200, SplitScreenPolicy.computePaneDpi(widthPx = 924, baseDpi = 200, isSubPane = false))
+    }
+
+    @Test
+    fun activeSlotAfterSwapFocusesMainPane() {
+        assertEquals(SplitScreenPolicy.SECONDARY_SLOT, SplitScreenPolicy.activeSlotAfterSwap(splitSwapped = true))
+        assertEquals(SplitScreenPolicy.PRIMARY_SLOT, SplitScreenPolicy.activeSlotAfterSwap(splitSwapped = false))
+    }
+
+    @Test
+    fun sysbarButtonOrderParsesAndOrdersTopAndBottomProperly() {
+        assertEquals(
+            SysbarButtonOrder.SPLIT_BACK_RECENT_HOME,
+            SysbarButtonOrder.fromConfig(null),
+        )
+        assertEquals(
+            SysbarButtonOrder.SPLIT_BACK_RECENT_HOME,
+            SysbarButtonOrder.fromConfig("unknown"),
+        )
+        assertEquals(
+            SysbarButtonOrder.SPLIT_BACK_HOME_RECENT,
+            SysbarButtonOrder.fromConfig("SPLIT_BACK_HOME_RECENT"),
+        )
+        assertEquals(
+            SysbarButtonOrder.SPLIT_RECENT_HOME_BACK,
+            SysbarButtonOrder.fromConfig("  split_recent_home_back  "),
+        )
+
+        assertEquals(
+            listOf(SysbarButton.SPLIT, SysbarButton.BACK, SysbarButton.RECENT, SysbarButton.HOME),
+            SysbarButtonOrder.SPLIT_BACK_RECENT_HOME.topToBottomButtons(splitFeatureActive = true),
+        )
+        assertEquals(
+            listOf(SysbarButton.HOME, SysbarButton.RECENT, SysbarButton.BACK, SysbarButton.SPLIT),
+            SysbarButtonOrder.SPLIT_BACK_RECENT_HOME.bottomToTopButtons(splitFeatureActive = true),
+        )
+        assertEquals(
+            listOf(SysbarButton.BACK, SysbarButton.RECENT, SysbarButton.HOME),
+            SysbarButtonOrder.SPLIT_BACK_RECENT_HOME.topToBottomButtons(splitFeatureActive = false),
+        )
+        assertEquals(
+            listOf(SysbarButton.HOME, SysbarButton.RECENT, SysbarButton.BACK),
+            SysbarButtonOrder.SPLIT_BACK_RECENT_HOME.bottomToTopButtons(splitFeatureActive = false),
+        )
+
+        assertEquals(
+            listOf(SysbarButton.SPLIT, SysbarButton.BACK, SysbarButton.HOME, SysbarButton.RECENT),
+            SysbarButtonOrder.SPLIT_BACK_HOME_RECENT.topToBottomButtons(splitFeatureActive = true),
+        )
+        assertEquals(
+            listOf(SysbarButton.RECENT, SysbarButton.HOME, SysbarButton.BACK),
+            SysbarButtonOrder.SPLIT_BACK_HOME_RECENT.bottomToTopButtons(splitFeatureActive = false),
+        )
+
+        assertEquals(
+            listOf(SysbarButton.SPLIT, SysbarButton.RECENT, SysbarButton.HOME, SysbarButton.BACK),
+            SysbarButtonOrder.SPLIT_RECENT_HOME_BACK.topToBottomButtons(splitFeatureActive = true),
+        )
+        assertEquals(
+            listOf(SysbarButton.BACK, SysbarButton.HOME, SysbarButton.RECENT),
+            SysbarButtonOrder.SPLIT_RECENT_HOME_BACK.bottomToTopButtons(splitFeatureActive = false),
+        )
+    }
+
+    @Test
+    fun resolveMainPaneDisplayIdSwitchesToSecondaryOnlyWhenSplitAndSwapped() {
+        assertEquals(8, SplitScreenPolicy.resolveMainPaneDisplayId(splitEnabled = false, splitSwapped = false, primaryDisplayId = 8, secondaryDisplayId = 9))
+        assertEquals(8, SplitScreenPolicy.resolveMainPaneDisplayId(splitEnabled = false, splitSwapped = true, primaryDisplayId = 8, secondaryDisplayId = 9))
+        assertEquals(8, SplitScreenPolicy.resolveMainPaneDisplayId(splitEnabled = true, splitSwapped = false, primaryDisplayId = 8, secondaryDisplayId = 9))
+        assertEquals(8, SplitScreenPolicy.resolveMainPaneDisplayId(splitEnabled = true, splitSwapped = true, primaryDisplayId = 8, secondaryDisplayId = 0))
+        assertEquals(9, SplitScreenPolicy.resolveMainPaneDisplayId(splitEnabled = true, splitSwapped = true, primaryDisplayId = 8, secondaryDisplayId = 9))
+    }
+
+    @Test
+    fun shouldAutoSyncMediaToSecondaryRespectsUserControlLock() {
+        assertTrue(SplitScreenPolicy.shouldAutoSyncMediaToSecondary(pseudoSplitFeatureActive = true, secondaryDisplayId = 9, secondaryUserControlled = false))
+        assertFalse(SplitScreenPolicy.shouldAutoSyncMediaToSecondary(pseudoSplitFeatureActive = true, secondaryDisplayId = 9, secondaryUserControlled = true))
+        assertFalse(SplitScreenPolicy.shouldAutoSyncMediaToSecondary(pseudoSplitFeatureActive = true, secondaryDisplayId = 0, secondaryUserControlled = false))
+        assertFalse(SplitScreenPolicy.shouldAutoSyncMediaToSecondary(pseudoSplitFeatureActive = false, secondaryDisplayId = 9, secondaryUserControlled = false))
+    }
+
+    @Test
+    fun resolveSecondaryOpenTargetHandlesStickyUserAppMediaAndHomeFallback() {
+        // Already user-controlled: keep current secondary app without overwriting
+        val locked = SplitScreenPolicy.resolveSecondaryOpenTarget(
+            secondaryUserControlled = true,
+            activeMediaPackage = "com.spotify.music",
+            lastKnownMediaPackage = null,
+            homePackage = "com.example.home",
+        )
+        assertEquals(SecondaryOpenResolution(canOpen = true, packageToLaunch = null, locksUserControl = true), locked)
+
+        // Not locked and media available: open media without locking user control
+        val media = SplitScreenPolicy.resolveSecondaryOpenTarget(
+            secondaryUserControlled = false,
+            activeMediaPackage = "com.spotify.music",
+            lastKnownMediaPackage = null,
+            homePackage = "com.example.home",
+        )
+        assertEquals(SecondaryOpenResolution(canOpen = true, packageToLaunch = "com.spotify.music", locksUserControl = false), media)
+
+        // Not locked and no media: fall back to home package and lock user control
+        val homeFallback = SplitScreenPolicy.resolveSecondaryOpenTarget(
+            secondaryUserControlled = false,
+            activeMediaPackage = null,
+            lastKnownMediaPackage = "   ",
+            homePackage = "com.example.home",
+        )
+        assertEquals(SecondaryOpenResolution(canOpen = true, packageToLaunch = "com.example.home", locksUserControl = true), homeFallback)
+
+        // Neither media nor home configured
+        val empty = SplitScreenPolicy.resolveSecondaryOpenTarget(
+            secondaryUserControlled = false,
+            activeMediaPackage = null,
+            lastKnownMediaPackage = null,
+            homePackage = " ",
+        )
+        assertEquals(SecondaryOpenResolution(canOpen = false, packageToLaunch = null, locksUserControl = false), empty)
+    }
+
+    @Test
+    fun shouldRestoreSplitOnStartRequiresFeatureRememberSettingAndSavedState() {
+        assertTrue(
+            SplitScreenPolicy.shouldRestoreSplitOnStart(
+                pseudoSplitFeatureActive = true,
+                rememberSplitState = true,
+                lastSplitEnabled = true,
+            ),
+        )
+        assertFalse(
+            SplitScreenPolicy.shouldRestoreSplitOnStart(
+                pseudoSplitFeatureActive = false,
+                rememberSplitState = true,
+                lastSplitEnabled = true,
+            ),
+        )
+        assertFalse(
+            SplitScreenPolicy.shouldRestoreSplitOnStart(
+                pseudoSplitFeatureActive = true,
+                rememberSplitState = false,
+                lastSplitEnabled = true,
+            ),
+        )
+        assertFalse(
+            SplitScreenPolicy.shouldRestoreSplitOnStart(
+                pseudoSplitFeatureActive = true,
+                rememberSplitState = true,
+                lastSplitEnabled = false,
+            ),
+        )
+        assertFalse(
+            SplitScreenPolicy.shouldRestoreSplitOnStart(
+                pseudoSplitFeatureActive = false,
+                rememberSplitState = false,
+                lastSplitEnabled = false,
+            ),
+        )
     }
 }

@@ -133,6 +133,7 @@
                     android:layout_width="0dp"
                     android:layout_height="match_parent"
                     android:layout_gravity="start"
+                    android:background="#FF000000"
                     android:visibility="gone">
 
                     <TextureView
@@ -230,21 +231,6 @@
             android:paddingVertical="6dp"
             android:visibility="gone"
             tools:visibility="visible">
-
-            <ImageButton
-                android:id="@+id/btnMediaSplitToggle"
-                android:layout_width="48dp"
-                android:layout_height="48dp"
-                android:layout_marginEnd="4dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:focusable="false"
-                android:focusableInTouchMode="false"
-                android:padding="10dp"
-                android:scaleType="fitCenter"
-                android:src="@drawable/ic_split_screen_24"
-                android:tint="#FFFFFFFF"
-                android:visibility="gone"
-                tools:ignore="ContentDescription" />
 
             <ImageView
                 android:id="@+id/ivMediaArt"

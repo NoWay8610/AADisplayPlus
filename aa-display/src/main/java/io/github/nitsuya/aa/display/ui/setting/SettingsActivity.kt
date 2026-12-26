@@ -32,9 +32,12 @@ import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.nav.NavProfileStore
 import io.github.nitsuya.aa.display.service.MediaNotificationListenerService
 import io.github.nitsuya.aa.display.service.NavAccessibilityService
+import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
+import io.github.nitsuya.aa.display.util.BuiltinLauncherPolicy
 import io.github.nitsuya.aa.display.util.CarGpsOverrideMode
+import io.github.nitsuya.aa.display.util.SysbarButtonOrder
 import io.github.nitsuya.aa.display.util.VoiceAssistTarget
 import io.github.nitsuya.aa.display.util.VoiceControlPolicy
 import io.github.nitsuya.template.bases.runIO
@@ -172,7 +175,13 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
 
             // App picker preferences
             setupAppPickerPreference(AADisplayConfig.LauncherPackage.key, "com.autonavi.amapauto")
-            setupAppPickerPreference(AADisplayConfig.HomePackage.key, "com.ss.squarehome2")
+            setupAppPickerPreference(
+                key = AADisplayConfig.HomePackage.key,
+                defaultValue = "com.ss.squarehome2",
+                allowBuiltinLauncher = true,
+                onChanged = { updateBuiltinLauncherAppsPreference() },
+            )
+            setupBuiltinLauncherAppsPreference()
 
             // Debug log toggle: sync with AADisplayLogger
             findPreference<Preference>("DebugInputInjectionLog")?.setOnPreferenceChangeListener { _, newValue ->
@@ -206,6 +215,30 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             findPreference<Preference>(AADisplayConfig.MediaBarEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
                 if (newValue == true && !MediaNotificationListenerService.isEnabled(requireContext())) {
                     Toast.makeText(requireContext(), R.string.toast_media_bar_need_notification_access, Toast.LENGTH_LONG).show()
+                }
+                true
+            }
+
+            findPreference<Preference>(AADisplayConfig.PseudoSplitScreenEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
+                val active = (newValue == true)
+                val order = SysbarButtonOrder.fromConfig(AADisplayConfig.SysbarButtonOrder.get(preferenceManager.sharedPreferences)).configValue
+                runCatching {
+                    requireContext().sendBroadcast(Intent(AABroadcastConst.ACTION_SYNC_SPLIT_UI).apply {
+                        putExtra(AABroadcastConst.EXTRA_SPLIT_FEATURE_ACTIVE, active)
+                        putExtra(AABroadcastConst.EXTRA_SYSBAR_ORDER, order)
+                    })
+                }
+                true
+            }
+
+            findPreference<Preference>(AADisplayConfig.SysbarButtonOrder.key)?.setOnPreferenceChangeListener { _, newValue ->
+                val active = AADisplayConfig.PseudoSplitScreenEnabled.get(preferenceManager.sharedPreferences)
+                val order = SysbarButtonOrder.fromConfig(newValue as? String).configValue
+                runCatching {
+                    requireContext().sendBroadcast(Intent(AABroadcastConst.ACTION_SYNC_SPLIT_UI).apply {
+                        putExtra(AABroadcastConst.EXTRA_SPLIT_FEATURE_ACTIVE, active)
+                        putExtra(AABroadcastConst.EXTRA_SYSBAR_ORDER, order)
+                    })
                 }
                 true
             }
@@ -351,6 +384,7 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             updateAccessibilityAccessSummary()
             updateCustomBitmapPreferences()
             updateVoiceAndBlackoutPreferences()
+            updateBuiltinLauncherAppsPreference()
         }
 
         private fun updateVoiceAndBlackoutPreferences(
@@ -417,7 +451,12 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             )
         }
 
-        private fun setupAppPickerPreference(key: String, defaultValue: String) {
+        private fun setupAppPickerPreference(
+            key: String,
+            defaultValue: String,
+            allowBuiltinLauncher: Boolean = false,
+            onChanged: (() -> Unit)? = null,
+        ) {
             val pref = findPreference<Preference>(key) ?: return
             val prefs = preferenceManager.sharedPreferences
             fun applyDisplay(pkg: String?) {
@@ -434,12 +473,55 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                     context = requireContext(),
                     title = pref.title ?: key,
                     currentPackage = latest,
-                    allowEmpty = true
+                    allowEmpty = true,
+                    allowBuiltinLauncher = allowBuiltinLauncher,
                 ) { selectedPackage ->
                     prefs?.edit()?.putString(key, selectedPackage)?.apply()
                     applyDisplay(selectedPackage)
+                    onChanged?.invoke()
                 }
                 true
+            }
+        }
+
+        private fun setupBuiltinLauncherAppsPreference() {
+            val pref = findPreference<Preference>(AADisplayConfig.BuiltinLauncherApps.key) ?: return
+            val prefs = preferenceManager.sharedPreferences
+            updateBuiltinLauncherAppsPreference()
+            pref.setOnPreferenceClickListener {
+                val currentList = AADisplayConfig.BuiltinLauncherApps.get(prefs).toList()
+                AppPickerDialog.showMultiSelect(
+                    context = requireContext(),
+                    title = pref.title ?: AADisplayConfig.BuiltinLauncherApps.key,
+                    selectedPackages = currentList,
+                ) { selected ->
+                    prefs?.edit()
+                        ?.putString(
+                            AADisplayConfig.BuiltinLauncherApps.key,
+                            BuiltinLauncherPolicy.serializePackageList(selected),
+                        )
+                        ?.apply()
+                    updateBuiltinLauncherAppsPreference()
+                }
+                true
+            }
+        }
+
+        private fun updateBuiltinLauncherAppsPreference() {
+            val ctx = context ?: return
+            val pref = findPreference<Preference>(AADisplayConfig.BuiltinLauncherApps.key) ?: return
+            val prefs = preferenceManager.sharedPreferences
+            val homePkg = AADisplayConfig.HomePackage.get(prefs)
+            pref.isVisible = BuiltinLauncherPolicy.isBuiltinLauncher(homePkg)
+            val selected = AADisplayConfig.BuiltinLauncherApps.get(prefs).toList()
+            if (selected.isEmpty()) {
+                pref.setSummary(R.string.pref_builtin_launcher_apps_summary_empty)
+            } else {
+                val labels = selected.take(3).map { pkg ->
+                    AppPickerDialog.resolvePackageDisplay(ctx, pkg).label ?: pkg
+                }
+                val preview = labels.joinToString(", ") + if (selected.size > 3) "..." else ""
+                pref.summary = getString(R.string.pref_builtin_launcher_apps_summary_count, selected.size, preview)
             }
         }
     }

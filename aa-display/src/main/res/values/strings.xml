@@ -116,8 +116,20 @@
 
     <string name="pref_category_pseudo_split_screen_title">Pseudo Split Screen</string>
     <string name="pref_pseudo_split_screen_enabled_title">Enable Pseudo Split Screen</string>
-    <string name="pref_pseudo_split_screen_enabled_summary">Show the split-screen button on the Media Control Bar and pre-warm the 30% media pane on connect</string>
-    <string name="pref_pseudo_split_screen_side_title">30% Area Position</string>
+    <string name="pref_pseudo_split_screen_remember_state_title">Remember Split Screen State</string>
+    <string name="pref_pseudo_split_screen_remember_state_summary">Start in split screen on next launch if the previous session ended in split screen (sub screen opens media player)</string>
+    <string name="pref_pseudo_split_screen_side_title">Sub Screen Position</string>
+    <string name="pref_sysbar_button_order_title">Navigation Bar Button Order (Top to Bottom)</string>
+    <string name="toast_split_no_target_app">No app configured for sub screen</string>
+
+    <string name="app_picker_builtin_launcher_title">Built-in Launcher</string>
+    <string name="app_picker_builtin_launcher_summary">Show selected apps in a lightweight HUD overlay</string>
+    <string name="pref_builtin_launcher_apps_title">Built-in Launcher Apps</string>
+    <string name="pref_builtin_launcher_apps_summary_empty">No apps selected (tap to choose apps to display)</string>
+    <string name="pref_builtin_launcher_apps_summary_count">%1$d selected: %2$s</string>
+    <string name="builtin_launcher_overlay_title">Apps</string>
+    <string name="builtin_launcher_empty">No apps selected. Choose apps in Settings &gt; Built-in Launcher Apps.</string>
+    <string name="app_picker_clear_selection">Clear All</string>
 
     <string name="pref_category_car_gps_title">Car GPS / Location</string>
     <string name="pref_car_gps_override_enabled_title">Override Location with Car GPS</string>

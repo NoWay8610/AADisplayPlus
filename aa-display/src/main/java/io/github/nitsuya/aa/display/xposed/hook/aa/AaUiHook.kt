@@ -1,8 +1,10 @@
 package io.github.nitsuya.aa.display.xposed.hook.aa
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.os.Bundle
@@ -13,12 +15,15 @@ import android.view.ViewGroup
 import android.widget.ImageView
 import androidx.constraintlayout.widget.ConstraintLayout
 import androidx.constraintlayout.widget.ConstraintSet
+import androidx.core.content.ContextCompat
 import io.github.libxposed.api.XposedInterface
 import io.github.nitsuya.aa.display.BuildConfig
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.service.AaActivityService
 import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.SysbarButton
+import io.github.nitsuya.aa.display.util.SysbarButtonOrder
 import io.github.nitsuya.aa.display.util.VoiceAssistTarget
 import io.github.nitsuya.aa.display.util.VoiceControlPolicy
 import io.github.nitsuya.aa.display.xposed.XposedRuntimeContext
@@ -51,6 +56,25 @@ object AaUiHook: AaHook() {
     @Volatile
     private var assistantIconRef: WeakReference<View>? = null
     private val bypassAssistantHook = AtomicBoolean(false)
+    private val splitUiReceiverRegistered = AtomicBoolean(false)
+    @Volatile
+    private var latestSplitFeatureActive: Boolean? = null
+    @Volatile
+    private var latestSplitEnabled: Boolean = false
+    @Volatile
+    private var latestSysbarOrder: SysbarButtonOrder? = null
+
+    private class FacetBarRefs(
+        val aaFacetBar: WeakReference<ConstraintLayout>,
+        val hiddenOriginalBar: WeakReference<View>,
+        val splitBtn: WeakReference<ImageView>,
+        val buttonIds: Map<SysbarButton, Int>,
+        val isBottomBar: Boolean,
+        val density: Float,
+    )
+
+    @Volatile
+    private var facetBarRefs: FacetBarRefs? = null
 
     fun triggerAssistantIconClick(): Boolean {
         val view = assistantIconRef?.get() ?: return false
@@ -243,10 +267,110 @@ object AaUiHook: AaHook() {
         runtimeCtx = ctx
         targetContext = ctx.appContext ?: targetContext
         log(tagName,  "AaUiHook: ~~~~~~~~~~~~~~~~~~~~~~~~~~~")
+        registerSplitUiReceiver(targetContext)
         hookBaseClick()
         hookLayout(config)
         hookFacetBar(config)
         hookRadius(config)
+    }
+
+    private fun registerSplitUiReceiver(context: Context) {
+        if (!splitUiReceiverRegistered.compareAndSet(false, true)) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                if (intent?.action != AABroadcastConst.ACTION_SYNC_SPLIT_UI) return
+                if (intent.hasExtra(AABroadcastConst.EXTRA_SPLIT_FEATURE_ACTIVE)) {
+                    latestSplitFeatureActive = intent.getBooleanExtra(AABroadcastConst.EXTRA_SPLIT_FEATURE_ACTIVE, false)
+                }
+                if (intent.hasExtra(AABroadcastConst.EXTRA_SPLIT_ENABLED)) {
+                    latestSplitEnabled = intent.getBooleanExtra(AABroadcastConst.EXTRA_SPLIT_ENABLED, false)
+                }
+                if (intent.hasExtra(AABroadcastConst.EXTRA_SYSBAR_ORDER)) {
+                    latestSysbarOrder = SysbarButtonOrder.fromConfig(intent.getStringExtra(AABroadcastConst.EXTRA_SYSBAR_ORDER))
+                }
+                val refs = facetBarRefs ?: return
+                val bar = refs.aaFacetBar.get() ?: return
+                val hiddenBar = refs.hiddenOriginalBar.get() ?: return
+                val splitBtn = refs.splitBtn.get() ?: return
+                val active = latestSplitFeatureActive ?: false
+                val enabled = latestSplitEnabled
+                val order = latestSysbarOrder ?: SysbarButtonOrder.SPLIT_BACK_RECENT_HOME
+                bar.post {
+                    runCatching {
+                        applySysbarButtonsConstraint(
+                            aaFacetBar = bar,
+                            hiddenOriginalBar = hiddenBar,
+                            buttonIds = refs.buttonIds,
+                            splitBtn = splitBtn,
+                            isBottomBar = refs.isBottomBar,
+                            density = refs.density,
+                            splitFeatureActive = active,
+                            splitEnabled = enabled,
+                            order = order,
+                        )
+                    }.onFailure { e ->
+                        log(tagName, "AaUiHook: live split UI sync failed", e)
+                    }
+                }
+            }
+        }
+        runCatching {
+            ContextCompat.registerReceiver(
+                context,
+                receiver,
+                IntentFilter(AABroadcastConst.ACTION_SYNC_SPLIT_UI),
+                ContextCompat.RECEIVER_EXPORTED,
+            )
+            log(tagName, "AaUiHook: registered ACTION_SYNC_SPLIT_UI receiver")
+        }.onFailure { e ->
+            splitUiReceiverRegistered.set(false)
+            log(tagName, "AaUiHook: failed to register ACTION_SYNC_SPLIT_UI receiver", e)
+        }
+    }
+
+    private fun applySysbarButtonsConstraint(
+        aaFacetBar: ConstraintLayout,
+        hiddenOriginalBar: View,
+        buttonIds: Map<SysbarButton, Int>,
+        splitBtn: ImageView,
+        isBottomBar: Boolean,
+        density: Float,
+        splitFeatureActive: Boolean,
+        splitEnabled: Boolean,
+        order: SysbarButtonOrder,
+    ) {
+        splitBtn.setImageResource(
+            if (splitEnabled) R.drawable.ic_sysbar_fullscreen else R.drawable.ic_sysbar_split
+        )
+        val orderedButtons = order.bottomToTopButtons(splitFeatureActive)
+        val orderedIds = orderedButtons.mapNotNull { buttonIds[it] }
+        val set = ConstraintSet()
+        set.clone(aaFacetBar)
+        buttonIds.values.forEach { id ->
+            set.clear(id, ConstraintSet.TOP)
+            set.clear(id, ConstraintSet.BOTTOM)
+            set.clear(id, ConstraintSet.START)
+            set.clear(id, ConstraintSet.END)
+            set.setVisibility(id, if (id in orderedIds) View.VISIBLE else View.GONE)
+        }
+        if (isBottomBar) {
+            val edgePx = (20 * density).toInt()
+            val gapLeft = ((if (orderedIds.size >= 4) 24 else 40) * density).toInt()
+            orderedIds.forEachIndexed { index, vId ->
+                set.connect(vId, ConstraintSet.START, if (index == 0) ConstraintSet.PARENT_ID else orderedIds[index - 1], if (index == 0) ConstraintSet.START else ConstraintSet.END, if (index == 0) edgePx else gapLeft)
+                set.connect(vId, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP, 0)
+                set.connect(vId, ConstraintSet.BOTTOM, ConstraintSet.PARENT_ID, ConstraintSet.BOTTOM, 0)
+            }
+        } else {
+            val railGapPx = ((if (orderedIds.size >= 4) 10 else 16) * density).toInt()
+            orderedIds.forEachIndexed { index, vId ->
+                set.connect(vId, ConstraintSet.BOTTOM, if (index == 0) ConstraintSet.PARENT_ID else orderedIds[index - 1], if (index == 0) ConstraintSet.BOTTOM else ConstraintSet.TOP, railGapPx)
+                set.connect(vId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END, 0)
+                set.connect(vId, ConstraintSet.START, ConstraintSet.PARENT_ID, ConstraintSet.START, 0)
+            }
+        }
+        set.applyTo(aaFacetBar)
+        hiddenOriginalBar.visibility = View.GONE
     }
 
     private fun printBundle(extras: Bundle, index: Int): String{
@@ -528,8 +652,10 @@ object AaUiHook: AaHook() {
             if (autoOpen) {
                 scheduleAutoOpen(aaFacetBar)
             }
-            val createBtn: (resId: Int, block: View.() -> Unit) -> Int = { resId, block ->
-                val btn = ImageView(ctx).apply {
+            val initSplitActive = latestSplitFeatureActive ?: AADisplayConfig.PseudoSplitScreenEnabled.get(config)
+            val initOrder = latestSysbarOrder ?: SysbarButtonOrder.fromConfig(AADisplayConfig.SysbarButtonOrder.get(config))
+            val createBtnView: (resId: Int, block: View.() -> Unit) -> ImageView = { resId, block ->
+                ImageView(ctx).apply {
                     id = View.generateViewId()
                     layoutParams = ConstraintLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                     // 统一缩放：所有图标在各自 44dp 盒内 FIT_CENTER，视觉尺寸一致。
@@ -537,47 +663,70 @@ object AaUiHook: AaHook() {
                     // 标准 Material Icons（24dp 网格、字重一致），盒同 + glyph 同 → 看齐。
                     scaleType = ImageView.ScaleType.FIT_CENTER
                     setImageResource(resId)
+                    block(this)
+                    aaFacetBar.addView(this)
                 }
-                block(btn)
-                aaFacetBar.addView(btn)
-                btn.id
             }
             val topIds = arrayListOf(
                 resIdStatusBarId,
                 resIdLauncherAndDashboardIconContainerId,
                 resIdAssistantIconContainerId
             )
-            val bottomIds = arrayListOf(
-                createBtn(R.drawable.ic_sysbar_home){
-                    val intentClick = Intent().apply {
-                        action = AABroadcastConst.ACTION_SCREEN_CONTROL
-                        putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_HOME)
-                    }
-                    setOnClickListener {
-                        ctx.sendBroadcast(intentClick)
-                    }
-                    setPadding(0, 5, 0, 5)
-                },
-                createBtn(R.drawable.ic_sysbar_recent){
-                    val intentClick = Intent().apply {
-                        action = AABroadcastConst.ACTION_SCREEN_CONTROL
-                        putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_APP_SWITCH)
-                    }
-                    setOnClickListener {
-                        ctx.sendBroadcast(intentClick)
-                    }
-                    setPadding(0, 5, 0, 5)
-                },
-                createBtn(R.drawable.ic_sysbar_back){
-                    val intentClick = Intent().apply {
-                        action = AABroadcastConst.ACTION_SCREEN_CONTROL
-                        putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_BACK)
-                    }
-                    setOnClickListener {
-                        ctx.sendBroadcast(intentClick)
-                    }
-                    setPadding(0, 5, 0, 5)
-                },
+            val homeBtn = createBtnView(R.drawable.ic_sysbar_home) {
+                val intentClick = Intent().apply {
+                    action = AABroadcastConst.ACTION_SCREEN_CONTROL
+                    putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_HOME)
+                }
+                setOnClickListener {
+                    ctx.sendBroadcast(intentClick)
+                }
+                setPadding(0, 5, 0, 5)
+            }
+            val recentBtn = createBtnView(R.drawable.ic_sysbar_recent) {
+                val intentClick = Intent().apply {
+                    action = AABroadcastConst.ACTION_SCREEN_CONTROL
+                    putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_APP_SWITCH)
+                }
+                setOnClickListener {
+                    ctx.sendBroadcast(intentClick)
+                }
+                setPadding(0, 5, 0, 5)
+            }
+            val backBtn = createBtnView(R.drawable.ic_sysbar_back) {
+                val intentClick = Intent().apply {
+                    action = AABroadcastConst.ACTION_SCREEN_CONTROL
+                    putExtra(AABroadcastConst.EXTRA_ACTION, KeyEvent.KEYCODE_BACK)
+                }
+                setOnClickListener {
+                    ctx.sendBroadcast(intentClick)
+                }
+                setPadding(0, 5, 0, 5)
+            }
+            val splitBtn = createBtnView(
+                if (latestSplitEnabled) R.drawable.ic_sysbar_fullscreen else R.drawable.ic_sysbar_split
+            ) {
+                val intentToggle = Intent().apply {
+                    action = AABroadcastConst.ACTION_SCREEN_CONTROL
+                    putExtra(AABroadcastConst.EXTRA_ACTION, AABroadcastConst.SCREEN_ACTION_SPLIT_TOGGLE)
+                }
+                val intentSwap = Intent().apply {
+                    action = AABroadcastConst.ACTION_SCREEN_CONTROL
+                    putExtra(AABroadcastConst.EXTRA_ACTION, AABroadcastConst.SCREEN_ACTION_SPLIT_SWAP)
+                }
+                setOnClickListener {
+                    ctx.sendBroadcast(intentToggle)
+                }
+                setOnLongClickListener {
+                    ctx.sendBroadcast(intentSwap)
+                    true
+                }
+                setPadding(0, 5, 0, 5)
+            }
+            val buttonMap = mapOf(
+                SysbarButton.HOME to homeBtn.id,
+                SysbarButton.RECENT to recentBtn.id,
+                SysbarButton.BACK to backBtn.id,
+                SysbarButton.SPLIT to splitBtn.id,
             )
             val movedTopIds = ArrayList<Int>()
             topIds.forEach { vId ->
@@ -643,35 +792,15 @@ object AaUiHook: AaHook() {
             // 分三档（用户调校结果）：左 3 图标间距 gapLeft；右侧 AA 控件间距 gapRight
             // （AA 控件自带内边距、显疏，故小于左）；两侧贴边 edgePx（= 原间距的一半）。
             val density = ctx.resources.displayMetrics.density
-            val gapLeft = (40 * density).toInt()    // 左 home/recent/back 之间（用户认可）
             val gapRight = (20 * density).toInt()   // 右 status/launcher/assistant 之间（用户嫌太远→收紧）
             val edgePx = (20 * density).toInt()     // 最左/最右图标距屏幕边（原 40 ÷2）
             if (bottomBarMode) {
-                // 竖屏底栏：横向行排布。最左=主页，最右=通知/时间：
-                // bottomIds(home/recent/back) 锚**左端**、向右生长（index0 贴 parent START）；
-                // movedTopIds(status/launcher) 锚**右端**、向左生长（index0 贴 parent END）；
-                // TOP+BOTTOM 拉 parent 垂直居中。
-                bottomIds.forEachIndexed { index, vId ->
-                    set.connect(vId, ConstraintSet.START, if(index == 0) ConstraintSet.PARENT_ID else bottomIds[index-1], if(index == 0) ConstraintSet.START else ConstraintSet.END, if(index == 0) edgePx else gapLeft)
-                    set.connect(vId, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP, 0)
-                    set.connect(vId, ConstraintSet.BOTTOM, ConstraintSet.PARENT_ID, ConstraintSet.BOTTOM, 0)
-                }
                 movedTopIds.forEachIndexed { index, vId ->
                     set.connect(vId, ConstraintSet.END, if(index == 0) ConstraintSet.PARENT_ID else topIds[index-1], if(index == 0) ConstraintSet.END else ConstraintSet.START, if(index == 0) edgePx else gapRight)
                     set.connect(vId, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP, 0)
                     set.connect(vId, ConstraintSet.BOTTOM, ConstraintSet.PARENT_ID, ConstraintSet.BOTTOM, 0)
                 }
             } else {
-                // 横屏左竖排栏（与升级前 16.1 一致）。仅给**底部 3 图标**留白：距底边
-                // railGapPx + 三者等距 railGapPx（用户只要调这组）。**顶部 status/launcher
-                // 维持原样 margin=0，不动**。此分支与上面竖屏底栏分支物理隔离 → 不影响竖屏。
-                // 底边距 == 图标间距（同一 railGapPx），按用户要求加大
-                val railGapPx = (16 * density).toInt()
-                bottomIds.forEachIndexed { index, vId ->
-                    set.connect(vId, ConstraintSet.BOTTOM, if(index == 0) ConstraintSet.PARENT_ID else bottomIds[index-1], if(index == 0) ConstraintSet.BOTTOM else ConstraintSet.TOP, railGapPx)
-                    set.connect(vId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END, 0)
-                    set.connect(vId, ConstraintSet.START, ConstraintSet.PARENT_ID, ConstraintSet.START, 0)
-                }
                 movedTopIds.forEachIndexed { index, vId ->
                     set.connect(vId, ConstraintSet.TOP, if(index == 0) ConstraintSet.PARENT_ID else topIds[index-1], if(index == 0) ConstraintSet.TOP else ConstraintSet.BOTTOM, 0)
                     set.connect(vId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END, 0)
@@ -685,8 +814,27 @@ object AaUiHook: AaHook() {
             set.applyTo(aaFacetBar)
             resultViewGroup.visibility = View.GONE
             aaFacetBar.addView(resultViewGroup)
+            applySysbarButtonsConstraint(
+                aaFacetBar = aaFacetBar,
+                hiddenOriginalBar = resultViewGroup,
+                buttonIds = buttonMap,
+                splitBtn = splitBtn,
+                isBottomBar = bottomBarMode,
+                density = density,
+                splitFeatureActive = initSplitActive,
+                splitEnabled = latestSplitEnabled,
+                order = initOrder,
+            )
+            facetBarRefs = FacetBarRefs(
+                aaFacetBar = WeakReference(aaFacetBar),
+                hiddenOriginalBar = WeakReference(resultViewGroup),
+                splitBtn = WeakReference(splitBtn),
+                buttonIds = buttonMap,
+                isBottomBar = bottomBarMode,
+                density = density,
+            )
             param.result = aaFacetBar
-            log(tagName, "AaUiHook: aa_facet_bar injected ok (mode=${if (bottomBarMode) "bottom" else "vertical"}, topIds=${movedTopIds.size})")
+            log(tagName, "AaUiHook: aa_facet_bar injected ok (mode=${if (bottomBarMode) "bottom" else "vertical"}, topIds=${movedTopIds.size}, splitActive=$initSplitActive, order=${initOrder.configValue})")
             } catch (e: Throwable) {
                 log(tagName, "AaUiHook: aa_facet_bar inject failed for id=${param.args[0]}, keep original", e)
             }
