@@ -885,20 +885,19 @@ object AaUiHook: AaHook() {
             return
         }
         try{
-            runtimeCtx.hookBefore(runtimeCtx.findConstructor("com.google.android.gms.car.ProjectionWindowDecorationParams"){
-                parameterCount == 9
-                && parameterTypes[0] == Int::class.javaPrimitiveType //outlineLeft
-                && parameterTypes[1] == Int::class.javaPrimitiveType //outlineTop
-                && parameterTypes[2] == Int::class.javaPrimitiveType //outlineRight
-                && parameterTypes[3] == Int::class.javaPrimitiveType //outlineBottom
-                && parameterTypes[4] == Int::class.javaPrimitiveType //corners
-                && parameterTypes[5] == Int::class.javaPrimitiveType //cornerRadius
-                && parameterTypes[6] == Int::class.javaPrimitiveType //antiAliasingType
-                && parameterTypes[7] == Boolean::class.javaPrimitiveType //showOutlinesOnlyWhenInset
-                && parameterTypes[8] == Boolean::class.javaPrimitiveType //showRoundedCornersOnlyWhenInset
-            }) { param ->
-                param.args[5] = 0
+            val decorationClass = runtimeCtx.loadClass("com.google.android.gms.car.ProjectionWindowDecorationParams")
+            val ctor = ProjectionWindowDecorationResolver.selectConstructor(decorationClass.declaredConstructors.asIterable())
+            if (ctor == null) {
+                log(
+                    tagName,
+                    "ProjectionWindowDecorationParams: no matching constructor found (declared=${decorationClass.declaredConstructors.map { it.parameterCount }})",
+                )
+                return
             }
+            runtimeCtx.hookBefore(ctor) { param ->
+                param.args[ProjectionWindowDecorationResolver.CORNER_RADIUS_ARG_INDEX] = 0
+            }
+            log(tagName, "ProjectionWindowDecorationParams: hooked constructor with ${ctor.parameterCount} params")
         } catch (e: Throwable) {
             log(tagName, "ProjectionWindowDecorationParams", e)
         }

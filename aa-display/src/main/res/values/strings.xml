@@ -51,8 +51,12 @@
     <string name="pref_auto_blackout_delay_sec_title">Auto Black Screen Delay (seconds)</string>
     <string name="pref_blackout_double_tap_voice_title">Double-Tap Black Screen for Voice</string>
     <string name="pref_blackout_double_tap_voice_summary">When enabled, forces black overlay instead of backlight OFF so double-tapping the phone screen triggers voice input.</string>
+    <string name="pref_category_voice_input_title">Voice Input</string>
     <string name="pref_voice_assist_target_title">Voice Input Target</string>
     <string name="pref_voice_assist_in_app_failure_title">When In-App Mic Not Found</string>
+    <string name="pref_voice_assist_cancel_action_title">Voice Input Cancel Action</string>
+    <string name="pref_voice_assist_single_press_cancel_title">Cancel Voice Input on Single Press</string>
+    <string name="pref_voice_assist_single_press_cancel_summary">Allow single-pressing the AA mic button or steering voice key while voice input is active to cancel it, just like long-press</string>
     <string name="toast_voice_in_app_not_found">Mic button was not found on the current screen</string>
     <string name="pref_debug_input_injection_log_title">Debug Input Injection Log</string>
     <string name="pref_debug_input_injection_log_summary">Log every touch event through the full pipeline. Enable for troubleshooting, disable for performance.</string>
@@ -84,6 +88,7 @@
     <string name="pref_gms_car_props_summary">Injected into com.google.android.gms.car</string>
 
     <string name="pref_category_about_title">About</string>
+    <string name="pref_app_version_title">Version</string>
     <string name="pref_github_link_title">Source code &amp; updates</string>
 
     <string name="pref_category_credit_title">Credit</string>
@@ -120,6 +125,12 @@
     <string name="pref_pseudo_split_screen_remember_state_summary">Start in split screen on next launch if the previous session ended in split screen (sub screen opens media player)</string>
     <string name="pref_pseudo_split_screen_side_title">Sub Screen Position</string>
     <string name="pref_sysbar_button_order_title">Navigation Bar Button Order (Top to Bottom)</string>
+    <string name="pref_category_sub_display_title">Sub-Display</string>
+    <string name="pref_phone_nav_sub_display_enabled_title">Use Phone Screen as Nav Sub-Display</string>
+    <string name="pref_phone_nav_sub_display_enabled_summary">Show the navigation guidance column in portrait on the phone screen only while navigating</string>
+    <string name="pref_phone_nav_sub_display_fit_mode_title">Sub-Display Fit Mode</string>
+    <string name="pref_phone_nav_sub_display_mask_bg_title">[Experimental] Fill Background Map with Black</string>
+    <string name="pref_phone_nav_sub_display_mask_bg_summary">Mask the map gap between the guidance list and arrival card in black (for MoviLink)</string>
     <string name="toast_split_no_target_app">No app configured for sub screen</string>
 
     <string name="app_picker_builtin_launcher_title">Built-in Launcher</string>

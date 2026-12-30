@@ -22,6 +22,12 @@
         <item>分割・タスク・HOME・戻る</item>
     </string-array>
 
+    <string-array name="phone_nav_sub_display_fit_mode_keys">
+        <item>縦方向合わせ</item>
+        <item>横幅合わせ（上カット）</item>
+        <item>横幅合わせ（下カット）</item>
+    </string-array>
+
     <string-array name="car_gps_override_mode_keys">
         <item>システム注入（非モック・仮の現在地不要）</item>
         <item>仮の現在地（Mock Location）</item>
@@ -43,5 +49,10 @@
         <item>何もしない（ログ出力のみ）</item>
         <item>トースト通知のみ</item>
         <item>Android Auto 標準へフォールバック</item>
+    </string-array>
+
+    <string-array name="voice_assist_cancel_action_keys">
+        <item>キャンセルのみ</item>
+        <item>マップの現在位置に戻る</item>
     </string-array>
 </resources>

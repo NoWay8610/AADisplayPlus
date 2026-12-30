@@ -45,6 +45,18 @@
         <item>split_recent_home_back</item>
     </string-array>
 
+    <string-array name="phone_nav_sub_display_fit_mode_keys">
+        <item>Fit Height (Show All)</item>
+        <item>Fit Width (Crop Top)</item>
+        <item>Fit Width (Crop Bottom)</item>
+    </string-array>
+
+    <string-array name="phone_nav_sub_display_fit_mode_values">
+        <item>fit_vertical</item>
+        <item>fit_width_crop_top</item>
+        <item>fit_width_crop_bottom</item>
+    </string-array>
+
     <string-array name="car_gps_override_mode_keys">
         <item>System injection (non-mock, recommended)</item>
         <item>Mock Location (Developer Options)</item>
@@ -89,5 +101,15 @@
         <item>none</item>
         <item>toast</item>
         <item>fallback_aa</item>
+    </string-array>
+
+    <string-array name="voice_assist_cancel_action_keys">
+        <item>Cancel only</item>
+        <item>Return to current location on map</item>
+    </string-array>
+
+    <string-array name="voice_assist_cancel_action_values">
+        <item>cancel_only</item>
+        <item>return_to_current_location</item>
     </string-array>
 </resources>

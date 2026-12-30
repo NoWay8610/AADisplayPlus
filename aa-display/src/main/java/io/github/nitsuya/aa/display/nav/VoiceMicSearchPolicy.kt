@@ -83,7 +83,60 @@ object VoiceMicSearchPolicy {
         textKeywords = VoiceTapStepSpec.DEFAULT_SEARCH_TEXT_KEYWORDS,
         ocrTextKeywords = listOf("検索", "目的地", "探す", "フリーワード", "どこへ", "search"),
         ocrSearchBarRightEdgeFallback = false,
-        waitAfterMs = 450L,
+        waitAfterMs = 700L,
+    )
+
+    private val VOICE_CANCEL_STEP = VoiceTapStepSpec(
+        name = "voice_cancel",
+        viewIdKeywords = listOf("voice_cancel", "cancel_voice", "speech_cancel", "btn_cancel", "cancel_btn", "cancel"),
+        contentDescKeywords = listOf("キャンセル", "音声入力をキャンセル", "音声認識を中止", "cancel", "close"),
+        textKeywords = listOf("キャンセル", "やめる", "cancel"),
+        ocrTextKeywords = listOf("キャンセル", "やめる", "cancel"),
+        ocrSearchBarRightEdgeFallback = false,
+        excludeViewIdKeywords = listOf("guide_stop", "stop_guide", "end_route", "route_cancel", "stop_voice_guide"),
+    )
+
+    private val CURRENT_LOCATION_STEP = VoiceTapStepSpec(
+        name = "current_location",
+        viewIdKeywords = listOf("following_me", "current_location", "my_location", "recenter", "return_current", "car_pos", "self_pos"),
+        contentDescKeywords = listOf("現在地", "現在位置", "自車位置", "現在地に戻る", "my location", "current location", "recenter"),
+        textKeywords = listOf("現在地", "現在位置", "自車位置"),
+        ocrTextKeywords = listOf("現在地", "現在位置", "自車位置"),
+        ocrSearchBarRightEdgeFallback = false,
+        excludeViewIdKeywords = listOf("guide_stop", "search", "menu"),
+    )
+
+    private val SPEECH_RECOGNIZER_PACKAGES = setOf(
+        "com.google.android.googlequicksearchbox",
+        "com.google.android.tts",
+        "com.google.android.as",
+        "com.samsung.android.bixby.agent",
+    )
+
+    private val VOICE_LISTENING_TEXT_KEYWORDS = listOf(
+        "話しかけて",
+        "お話し",
+        "聞き取り",
+        "音声認識",
+        "音声入力中",
+        "マイクに向かって",
+        "speak now",
+        "listening",
+        "try saying",
+    )
+
+    private val VOICE_LISTENING_VIEW_ID_KEYWORDS = listOf(
+        "voice_listening",
+        "voice_recog",
+        "voice_input",
+        "speech_input",
+        "voice_dialog",
+        "voice_wave",
+    )
+
+    private val YAHOO_MIC_STEP = MIC_STEP.copy(
+        viewIdKeywords = MIC_STEP.viewIdKeywords + "icon_right",
+        ocrSearchBarRightEdgeFallback = false,
     )
 
     private val BUILTIN_SPECS: Map<String, AppVoiceTriggerSpec> = mapOf(
@@ -100,7 +153,7 @@ object VoiceMicSearchPolicy {
         PKG_YAHOO_CARNAVI to AppVoiceTriggerSpec(
             packageName = PKG_YAHOO_CARNAVI,
             displayName = "Yahoo!カーナビ",
-            steps = listOf(SEARCH_STEP, MIC_STEP),
+            steps = listOf(SEARCH_STEP, YAHOO_MIC_STEP),
         ),
     )
 
@@ -116,6 +169,49 @@ object VoiceMicSearchPolicy {
     }
 
     fun shouldSkipFirstStep(micAlreadyFound: Boolean): Boolean = micAlreadyFound
+
+    fun isVoiceInputModeActive(
+        foregroundPackage: String?,
+        nodes: List<UiClickableNode>,
+        displayWidth: Int,
+        displayHeight: Int,
+        sessionActive: Boolean,
+    ): Boolean {
+        if (!foregroundPackage.isNullOrBlank() && foregroundPackage in SPEECH_RECOGNIZER_PACKAGES) {
+            return true
+        }
+        for (node in nodes) {
+            val viewIdLower = node.viewId?.lowercase().orEmpty()
+            if (VOICE_LISTENING_VIEW_ID_KEYWORDS.any { viewIdLower.contains(it) }) {
+                return true
+            }
+            val descLower = node.contentDescription?.lowercase().orEmpty()
+            val textLower = node.text?.lowercase().orEmpty()
+            if (VOICE_LISTENING_TEXT_KEYWORDS.any { descLower.contains(it) || textLower.contains(it) }) {
+                return true
+            }
+        }
+        if (sessionActive &&
+            nodes.isNotEmpty() &&
+            specForPackage(foregroundPackage).steps.size == 1 &&
+            findBestUiNodePoint(nodes, MIC_STEP, displayWidth, displayHeight) == null
+        ) {
+            return true
+        }
+        return false
+    }
+
+    fun findVoiceCancelPoint(
+        nodes: List<UiClickableNode>,
+        displayWidth: Int,
+        displayHeight: Int,
+    ): NormalizedTapPoint? = findBestUiNodePoint(nodes, VOICE_CANCEL_STEP, displayWidth, displayHeight)
+
+    fun findCurrentLocationButtonPoint(
+        nodes: List<UiClickableNode>,
+        displayWidth: Int,
+        displayHeight: Int,
+    ): NormalizedTapPoint? = findBestUiNodePoint(nodes, CURRENT_LOCATION_STEP, displayWidth, displayHeight)
 
     fun findBestUiNodePoint(
         nodes: List<UiClickableNode>,

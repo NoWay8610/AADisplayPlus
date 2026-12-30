@@ -24,6 +24,7 @@ import androidx.recyclerview.widget.RecyclerView
 import com.google.android.material.color.MaterialColors
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import io.github.duzhaokun123.template.bases.BaseActivity
+import io.github.nitsuya.aa.display.BuildConfig
 import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.ActivitySettingsBinding
@@ -32,6 +33,7 @@ import io.github.nitsuya.aa.display.nav.NavNotificationBus
 import io.github.nitsuya.aa.display.nav.NavProfileStore
 import io.github.nitsuya.aa.display.service.MediaNotificationListenerService
 import io.github.nitsuya.aa.display.service.NavAccessibilityService
+import io.github.nitsuya.aa.display.ui.main.MainActivity
 import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
@@ -172,6 +174,9 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                 sharedPreferencesMode = Context.MODE_PRIVATE
             }
             setPreferencesFromResource(R.xml.pref_aadisplay_config, rootKey)
+
+            findPreference<Preference>("AppVersion")?.summary =
+                MainActivity.formatDisplayVersion(BuildConfig.VERSION_NAME)
 
             // App picker preferences
             setupAppPickerPreference(AADisplayConfig.LauncherPackage.key, "com.autonavi.amapauto")
@@ -361,10 +366,15 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                 updateVoiceAndBlackoutPreferences(doubleTapOverride = (newValue == true))
                 true
             }
+            findPreference<Preference>(AADisplayConfig.PhoneNavSubDisplayEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
+                updatePhoneNavSubDisplayPreferences(enabledOverride = (newValue == true))
+                true
+            }
             updateNotificationAccessSummary()
             updateAccessibilityAccessSummary()
             updateCustomBitmapPreferences()
             updateVoiceAndBlackoutPreferences()
+            updatePhoneNavSubDisplayPreferences()
         }
 
         override fun onViewCreated(view: View, savedInstanceState: Bundle?) {
@@ -384,7 +394,15 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             updateAccessibilityAccessSummary()
             updateCustomBitmapPreferences()
             updateVoiceAndBlackoutPreferences()
+            updatePhoneNavSubDisplayPreferences()
             updateBuiltinLauncherAppsPreference()
+        }
+
+        private fun updatePhoneNavSubDisplayPreferences(enabledOverride: Boolean? = null) {
+            val prefs = preferenceManager.sharedPreferences
+            val enabled = enabledOverride ?: AADisplayConfig.PhoneNavSubDisplayEnabled.get(prefs)
+            findPreference<Preference>(AADisplayConfig.PhoneNavSubDisplayFitMode.key)?.isEnabled = enabled
+            findPreference<Preference>(AADisplayConfig.PhoneNavSubDisplayMaskBg.key)?.isEnabled = enabled
         }
 
         private fun updateVoiceAndBlackoutPreferences(
@@ -402,6 +420,10 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             findPreference<Preference>(AADisplayConfig.AutoBlackoutDelaySec.key)?.isEnabled = autoBlackout
             findPreference<Preference>(AADisplayConfig.ScreenOffBlackOverlayFallback.key)?.isEnabled = !doubleTap
             findPreference<Preference>(AADisplayConfig.VoiceAssistInAppFailureAction.key)?.isEnabled =
+                (resolvedTarget == VoiceAssistTarget.IN_APP)
+            findPreference<Preference>(AADisplayConfig.VoiceAssistCancelAction.key)?.isEnabled =
+                (resolvedTarget == VoiceAssistTarget.IN_APP)
+            findPreference<Preference>(AADisplayConfig.VoiceAssistSinglePressCancelEnabled.key)?.isEnabled =
                 (resolvedTarget == VoiceAssistTarget.IN_APP)
             findPreference<Preference>(AADisplayConfig.VoiceAssistShell.key)?.isEnabled =
                 (resolvedTarget == VoiceAssistTarget.SHELL)

@@ -359,4 +359,77 @@ class NavClusterCommandPolicyTest {
             ),
         )
     }
+
+    @Test
+    fun shouldRelayNotificationToClusterBlocksNonNavAndMediaNotifications() {
+        // Non-ongoing notification without profile (e.g., Teams "アクティビティ フィード")
+        assertEquals(
+            false,
+            NavClusterCommandPolicy.shouldRelayNotificationToCluster(
+                captureSource = NavCaptureSource.NOTIFICATION,
+                hasProfile = false,
+                isOngoing = false,
+                distanceMeters = -1,
+            ),
+        )
+        // Non-ongoing notification even with profile
+        assertEquals(
+            false,
+            NavClusterCommandPolicy.shouldRelayNotificationToCluster(
+                captureSource = NavCaptureSource.NOTIFICATION,
+                hasProfile = true,
+                isOngoing = false,
+                distanceMeters = 300,
+            ),
+        )
+        // Ongoing notification without profile and no distance (e.g., YouTube Music "STRAIGHT BET")
+        assertEquals(
+            false,
+            NavClusterCommandPolicy.shouldRelayNotificationToCluster(
+                captureSource = NavCaptureSource.NOTIFICATION,
+                hasProfile = false,
+                isOngoing = true,
+                distanceMeters = -1,
+            ),
+        )
+        // Ongoing notification without profile but with valid distance
+        assertEquals(
+            true,
+            NavClusterCommandPolicy.shouldRelayNotificationToCluster(
+                captureSource = NavCaptureSource.NOTIFICATION,
+                hasProfile = false,
+                isOngoing = true,
+                distanceMeters = 300,
+            ),
+        )
+        // Ongoing notification with known nav profile
+        assertEquals(
+            true,
+            NavClusterCommandPolicy.shouldRelayNotificationToCluster(
+                captureSource = NavCaptureSource.NOTIFICATION,
+                hasProfile = true,
+                isOngoing = true,
+                distanceMeters = -1,
+            ),
+        )
+        // Visual and Accessibility sources are always allowed
+        assertEquals(
+            true,
+            NavClusterCommandPolicy.shouldRelayNotificationToCluster(
+                captureSource = NavCaptureSource.VISUAL,
+                hasProfile = false,
+                isOngoing = false,
+                distanceMeters = -1,
+            ),
+        )
+        assertEquals(
+            true,
+            NavClusterCommandPolicy.shouldRelayNotificationToCluster(
+                captureSource = NavCaptureSource.ACCESSIBILITY,
+                hasProfile = false,
+                isOngoing = false,
+                distanceMeters = -1,
+            ),
+        )
+    }
 }

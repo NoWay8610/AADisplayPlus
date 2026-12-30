@@ -390,8 +390,14 @@ class CarNavigationBridge(
             NavNotificationBus.recordSampleFromSnapshot(context, snapshot, parsed)
         }
 
-        if (!relayEnabled || parsed == null) {
-            if (debugEnabled && parsed != null) {
+        val allowRelay = parsed != null && NavClusterCommandPolicy.shouldRelayNotificationToCluster(
+            captureSource = snapshot.captureSource,
+            hasProfile = profile != null,
+            isOngoing = snapshot.isOngoing,
+            distanceMeters = parsed.distanceMeters,
+        )
+        if (!relayEnabled || parsed == null || !allowRelay) {
+            if (debugEnabled && allowRelay) {
                 activePackage = snapshot.packageName
                 activeProfileId = profile?.id
                 lastGuidance = parsed

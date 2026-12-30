@@ -62,6 +62,63 @@
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
+        <ListPreference
+            app:key="DisplayImePolicy"
+            app:defaultValue="0"
+            app:title="@string/pref_display_ime_policy_title"
+            app:entries="@array/ime_policy_keys"
+            app:entryValues="@array/ime_policy_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="SysbarButtonOrder"
+            app:defaultValue="split_back_recent_home"
+            app:title="@string/pref_sysbar_button_order_title"
+            app:entries="@array/sysbar_button_order_keys"
+            app:entryValues="@array/sysbar_button_order_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
+
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
+        app:key="CategorySubDisplay"
+        app:title="@string/pref_category_sub_display_title"
+        app:icon="@drawable/ic_cat_phone_24"
+        app:iconSpaceReserved="false">
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="PhoneNavSubDisplayEnabled"
+            app:title="@string/pref_phone_nav_sub_display_enabled_title"
+            app:summary="@string/pref_phone_nav_sub_display_enabled_summary"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
+            app:key="PhoneNavSubDisplayFitMode"
+            app:defaultValue="fit_vertical"
+            app:title="@string/pref_phone_nav_sub_display_fit_mode_title"
+            app:entries="@array/phone_nav_sub_display_fit_mode_keys"
+            app:entryValues="@array/phone_nav_sub_display_fit_mode_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="PhoneNavSubDisplayMaskBg"
+            app:title="@string/pref_phone_nav_sub_display_mask_bg_title"
+            app:summary="@string/pref_phone_nav_sub_display_mask_bg_summary"
+            app:iconSpaceReserved="false"/>
+
+    </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
+
+    <io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory
+        app:key="CategoryVoiceInput"
+        app:title="@string/pref_category_voice_input_title"
+        app:icon="@drawable/ic_cat_voice_24"
+        app:iconSpaceReserved="false">
+
         <rikka.material.preference.MaterialSwitchPreference
             app:defaultValue="false"
             app:key="BlackoutDoubleTapVoiceEnabled"
@@ -88,21 +145,19 @@
             app:iconSpaceReserved="false"/>
 
         <ListPreference
-            app:key="DisplayImePolicy"
-            app:defaultValue="0"
-            app:title="@string/pref_display_ime_policy_title"
-            app:entries="@array/ime_policy_keys"
-            app:entryValues="@array/ime_policy_values"
+            app:key="VoiceAssistCancelAction"
+            app:defaultValue="cancel_only"
+            app:title="@string/pref_voice_assist_cancel_action_title"
+            app:entries="@array/voice_assist_cancel_action_keys"
+            app:entryValues="@array/voice_assist_cancel_action_values"
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
-        <ListPreference
-            app:key="SysbarButtonOrder"
-            app:defaultValue="split_back_recent_home"
-            app:title="@string/pref_sysbar_button_order_title"
-            app:entries="@array/sysbar_button_order_keys"
-            app:entryValues="@array/sysbar_button_order_values"
-            app:useSimpleSummaryProvider="true"
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="VoiceAssistSinglePressCancelEnabled"
+            app:title="@string/pref_voice_assist_single_press_cancel_title"
+            app:summary="@string/pref_voice_assist_single_press_cancel_summary"
             app:iconSpaceReserved="false"/>
 
     </io.github.nitsuya.aa.display.ui.setting.CollapsiblePreferenceCategory>
@@ -448,6 +503,12 @@
         app:title="@string/pref_category_about_title"
         app:icon="@drawable/ic_cat_about_24"
         app:iconSpaceReserved="false">
+
+        <Preference
+            app:key="AppVersion"
+            app:title="@string/pref_app_version_title"
+            app:selectable="false"
+            app:iconSpaceReserved="false"/>
 
         <Preference
             app:key="GithubLink"

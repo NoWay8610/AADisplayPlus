@@ -53,4 +53,7 @@ interface ICoreManager {
     RecentTask getRecentTaskForDisplay(int displayId);
     void moveTaskIdToDisplay(int taskId, int targetDisplayId);
     void moveSecondTaskToFrontOnDisplay(int displayId);
+    void updatePhoneNavSubDisplay(in byte[] imageBytes, String fitMode);
+    void clearPhoneNavSubDisplay();
+    void setPhoneImeActive(boolean active, int imeTopPx);
 }

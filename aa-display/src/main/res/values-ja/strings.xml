@@ -51,8 +51,12 @@
     <string name="pref_auto_blackout_delay_sec_title">自動黒画面までの待機時間（秒）</string>
     <string name="pref_blackout_double_tap_voice_title">黒画面ダブルタップで音声入力</string>
     <string name="pref_blackout_double_tap_voice_summary">有効時はバックライト OFF ではなく強制的に黒画面オーバーレイを使用し、画面のダブルタップを Voice キー代替にします。</string>
+    <string name="pref_category_voice_input_title">音声入力</string>
     <string name="pref_voice_assist_target_title">音声入力指示の送り先</string>
     <string name="pref_voice_assist_in_app_failure_title">アプリ内マイク検出失敗時の動作</string>
+    <string name="pref_voice_assist_cancel_action_title">音声入力キャンセル時の動作</string>
+    <string name="pref_voice_assist_single_press_cancel_title">マイクボタン単押しでもキャンセル制御</string>
+    <string name="pref_voice_assist_single_press_cancel_summary">音声入力中に AA マイクボタンやステアリング音声キーを単押しした場合も、長押しと同様にキャンセルします</string>
     <string name="toast_voice_in_app_not_found">現在の画面でマイクボタンが見つかりませんでした</string>
     <string name="pref_debug_input_injection_log_title">入力インジェクションのデバッグログ</string>
     <string name="pref_debug_input_injection_log_summary">すべてのタッチイベントの処理経路を記録します。調査時のみ有効にし、通常はパフォーマンスのため無効にしてください。</string>
@@ -70,7 +74,7 @@
     <string name="pref_voice_assist_shell_title">音声アシスタント用シェルコマンド</string>
     <string name="pref_voice_assist_shell_summary">アシスタントキー長押し時に実行する Root シェルコマンド。空欄の場合は Android Auto 標準のアシスタントを使用します。例: am start com.miui.voiceassist/com.xiaomi.voiceassistant.CTAAlertActivity</string>
 
-    <string name="pref_category_display_title">ディスプレイ表示</string>
+    <string name="pref_category_display_title">ディスプレイ設定</string>
     <string name="pref_category_shell_title">シェルコマンド（要 Root）</string>
     <string name="pref_category_shell_summary">Root 権限が必要です。誤ったコマンドは動作不良の原因になるため注意してください。</string>
     <string name="pref_create_vd_before_title">仮想ディスプレイ作成前に実行</string>
@@ -84,6 +88,7 @@
     <string name="pref_gms_car_props_summary">com.google.android.gms.car に注入されます</string>
 
     <string name="pref_category_about_title">このアプリについて</string>
+    <string name="pref_app_version_title">バージョン</string>
     <string name="pref_github_link_title">ソースコードと更新</string>
 
     <string name="pref_category_credit_title">クレジット</string>
@@ -120,6 +125,12 @@
     <string name="pref_pseudo_split_screen_remember_state_summary">前回画面分割のまま終了していた場合、次回も画面分割で起動します（サブ画面は音楽プレイヤーを表示）</string>
     <string name="pref_pseudo_split_screen_side_title">サブ画面表示位置</string>
     <string name="pref_sysbar_button_order_title">HOME列のボタン並び順（上から）</string>
+    <string name="pref_category_sub_display_title">サブディスプレイ</string>
+    <string name="pref_phone_nav_sub_display_enabled_title">案内中のスマホ画面のサブディスプレイ化</string>
+    <string name="pref_phone_nav_sub_display_enabled_summary">ナビ案内中のみ、案内表示列をスマートフォン側へ縦画面で表示します</string>
+    <string name="pref_phone_nav_sub_display_fit_mode_title">サブディスプレイの表示調整</string>
+    <string name="pref_phone_nav_sub_display_mask_bg_title">【実験】背景のマップを黒で塗りつぶす</string>
+    <string name="pref_phone_nav_sub_display_mask_bg_summary">案内リストと到着予想時間の間に見える地図を黒で塗りつぶします（moviLink向け）</string>
     <string name="toast_split_no_target_app">サブ画面に表示するアプリが未設定です</string>
 
     <string name="app_picker_builtin_launcher_title">内蔵ランチャー</string>

@@ -55,6 +55,17 @@ class VoiceControlPolicyTest {
     }
 
     @Test
+    fun `resolveCancelAction supports all actions and defaults to cancel only`() {
+        assertEquals(VoiceAssistCancelAction.CANCEL_ONLY, VoiceControlPolicy.resolveCancelAction("cancel_only"))
+        assertEquals(
+            VoiceAssistCancelAction.RETURN_TO_CURRENT_LOCATION,
+            VoiceControlPolicy.resolveCancelAction("return_to_current_location"),
+        )
+        assertEquals(VoiceAssistCancelAction.CANCEL_ONLY, VoiceControlPolicy.resolveCancelAction(null))
+        assertEquals(VoiceAssistCancelAction.CANCEL_ONLY, VoiceControlPolicy.resolveCancelAction("unknown"))
+    }
+
+    @Test
     fun `resolveBlackoutMode forces black overlay when double tap voice enabled`() {
         assertEquals(
             BlackoutMode.FORCE_BLACK_OVERLAY,
@@ -108,5 +119,22 @@ class VoiceControlPolicyTest {
         assertEquals(0L, VoiceControlPolicy.clampAutoBlackoutDelayMs(0))
         assertEquals(3_000L, VoiceControlPolicy.clampAutoBlackoutDelayMs(3))
         assertEquals(60_000L, VoiceControlPolicy.clampAutoBlackoutDelayMs(120))
+    }
+
+    @Test
+    fun `shouldAllowCancelForSource honors single press setting and always allows long press or double tap`() {
+        assertEquals(true, VoiceControlPolicy.shouldAllowCancelForSource("blackout_double_tap", false))
+        assertEquals(true, VoiceControlPolicy.shouldAllowCancelForSource("blackout_double_tap", true))
+        assertEquals(true, VoiceControlPolicy.shouldAllowCancelForSource("steering_long_click", false))
+        assertEquals(true, VoiceControlPolicy.shouldAllowCancelForSource("steering_long_click", true))
+
+        assertEquals(false, VoiceControlPolicy.shouldAllowCancelForSource("aa_dock_assistant", false))
+        assertEquals(true, VoiceControlPolicy.shouldAllowCancelForSource("aa_dock_assistant", true))
+        assertEquals(false, VoiceControlPolicy.shouldAllowCancelForSource("steering_click", false))
+        assertEquals(true, VoiceControlPolicy.shouldAllowCancelForSource("steering_click", true))
+
+        assertEquals(false, VoiceControlPolicy.shouldAllowCancelForSource("broadcast", true))
+        assertEquals(false, VoiceControlPolicy.shouldAllowCancelForSource("unknown", true))
+        assertEquals(false, VoiceControlPolicy.shouldAllowCancelForSource("", false))
     }
 }

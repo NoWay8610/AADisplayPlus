@@ -21,7 +21,11 @@ object CoreManager : ICoreManager, DeathRecipient {
     private class ServiceProxy(private val obj: ICoreManager) : InvocationHandler {
         override fun invoke(proxy: Any?, method: Method, args: Array<out Any?>?): Any? {
             val result = method.invoke(obj, *args.orEmpty())
-            if (method.name != "updateCarLocation" && method.name != "clearCarLocation") {
+            if (method.name != "updateCarLocation" &&
+                method.name != "clearCarLocation" &&
+                method.name != "updatePhoneNavSubDisplay" &&
+                method.name != "clearPhoneNavSubDisplay"
+            ) {
                 if (result == null) Log.i(TAG, "Call service method ${method.name}")
                 else Log.i(TAG, "Call service method ${method.name} with result " + result.toString().take(20))
             }
@@ -197,6 +201,18 @@ object CoreManager : ICoreManager, DeathRecipient {
 
     override fun moveSecondTaskToFrontOnDisplay(displayId: Int) {
         getService()?.moveSecondTaskToFrontOnDisplay(displayId)
+    }
+
+    override fun updatePhoneNavSubDisplay(imageBytes: ByteArray?, fitMode: String?) {
+        runCatching { getService()?.updatePhoneNavSubDisplay(imageBytes, fitMode) }
+    }
+
+    override fun clearPhoneNavSubDisplay() {
+        runCatching { getService()?.clearPhoneNavSubDisplay() }
+    }
+
+    override fun setPhoneImeActive(active: Boolean, imeTopPx: Int) {
+        runCatching { getService()?.setPhoneImeActive(active, imeTopPx) }
     }
 
     private fun getService(): ICoreManager? {

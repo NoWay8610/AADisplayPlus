@@ -59,6 +59,7 @@ import io.github.nitsuya.aa.display.util.getGmsCarFirstPartyManager
 import io.github.nitsuya.aa.display.util.startCarAaDisplay
 import io.github.nitsuya.aa.display.util.startCarTelecom
 import io.github.nitsuya.aa.display.xposed.IVirtualDisplayCreatedListener
+import io.github.nitsuya.template.bases.runIO
 import io.github.nitsuya.template.bases.runMain
 
 
@@ -250,7 +251,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         }
     }
     private val navPrefListener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-        if (key == null || key.startsWith("CarNav")) {
+        if (key == null || key.startsWith("CarNav") || key.startsWith("PhoneNavSubDisplay")) {
             runMain {
                 if (isAdded) refreshNavConfig()
             }
@@ -264,6 +265,18 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             runMain {
                 if (isAdded) refreshPseudoSplitConfig()
             }
+        }
+        if (key == null || key == AADisplayConfig.DisplayImePolicy.key) {
+            syncDisplayImePolicy()
+        }
+    }
+
+    private fun syncDisplayImePolicy() {
+        if (!::config.isInitialized) return
+        val policy = AADisplayConfig.DisplayImePolicy.get(config)
+        runIO {
+            val ok = CoreApi.setDisplayImePolicy(policy)
+            Log.i(TAG, "syncDisplayImePolicy: policy=$policy ok=$ok")
         }
     }
 
@@ -300,13 +313,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                 Log.w(TAG, "triggerAaVoiceAssist broadcast failed", it)
             }
         }
-        fun startVoiceAssist(source: String = "unknown") {
+        fun startVoiceAssist(source: String = "unknown", allowCancelIfActive: Boolean = false) {
             val shellCmd = AADisplayConfig.VoiceAssistShell.get(config)
             val target = VoiceControlPolicy.resolveVoiceAssistTarget(
                 targetConfig = AADisplayConfig.VoiceAssistTarget.get(config),
                 legacyShell = shellCmd,
             )
-            Log.i(TAG, "startVoiceAssist: target=$target source=$source")
+            Log.i(TAG, "startVoiceAssist: target=$target source=$source allowCancel=$allowCancelIfActive")
             when (target) {
                 VoiceAssistTarget.ANDROID_AUTO -> {
                     triggerAaVoiceAssist(source)
@@ -326,9 +339,17 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                 }
                 VoiceAssistTarget.IN_APP -> {
                     val controller = voiceMicTapController ?: return
+                    val cancelAction = VoiceControlPolicy.resolveCancelAction(
+                        AADisplayConfig.VoiceAssistCancelAction.get(config),
+                    )
                     // Keep phone blackout active while tapping mic inside the mirrored app
-                    controller.triggerAsync(source) { ok ->
-                        if (ok) return@triggerAsync
+                    controller.triggerOrCancelAsync(
+                        source = source,
+                        allowCancelIfActive = allowCancelIfActive,
+                        cancelAction = cancelAction,
+                        isVirtualDisplayIme = (AADisplayConfig.DisplayImePolicy.get(config) == 0),
+                    ) { result ->
+                        if (result != VoiceMicTapController.VoiceActionResult.TRIGGER_FAILED) return@triggerOrCancelAsync
                         val failureAction = VoiceControlPolicy.resolveFailureAction(
                             AADisplayConfig.VoiceAssistInAppFailureAction.get(config),
                         )
@@ -356,7 +377,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                 AABroadcastConst.ACTION_SCREEN_CONTROL -> {
                     when(val action = intent.getIntExtra(AABroadcastConst.EXTRA_ACTION, 0)){
                         KeyEvent.KEYCODE_FEATURED_APP_1 -> carManager.startCarTelecom()
-                        KeyEvent.KEYCODE_SEARCH -> startVoiceAssist(source)
+                        KeyEvent.KEYCODE_SEARCH -> {
+                            val singlePressCancel = AADisplayConfig.VoiceAssistSinglePressCancelEnabled.get(config)
+                            startVoiceAssist(
+                                source,
+                                allowCancelIfActive = VoiceControlPolicy.shouldAllowCancelForSource(source, singlePressCancel),
+                            )
+                        }
                         KeyEvent.KEYCODE_POWER -> CoreApi.toggleDisplayPower()
                         else -> {
                             if(!isForeground){
@@ -404,7 +431,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                     when (intent.getIntExtra(AABroadcastConst.EXTRA_TYPE, 0)) {
                         0 -> {
                             when(action){
-                                KeyEvent.KEYCODE_SEARCH                /* 84*/ -> startVoiceAssist("steering_click")
+                                KeyEvent.KEYCODE_SEARCH                /* 84*/ -> {
+                                    val singlePressCancel = AADisplayConfig.VoiceAssistSinglePressCancelEnabled.get(config)
+                                    startVoiceAssist(
+                                        "steering_click",
+                                        allowCancelIfActive = VoiceControlPolicy.shouldAllowCancelForSource("steering_click", singlePressCancel),
+                                    )
+                                }
                                 KeyEvent.KEYCODE_MEDIA_NEXT            /* 87*/,
                                 KeyEvent.KEYCODE_MEDIA_PREVIOUS        /* 88*/,
                                 KeyEvent.KEYCODE_HEADSETHOOK           /* 79*/,
@@ -421,7 +454,10 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                         }
                         1 -> {
                             when(action){
-                                KeyEvent.KEYCODE_SEARCH              /* 84*/ -> startVoiceAssist("steering_long_click")
+                                KeyEvent.KEYCODE_SEARCH              /* 84*/ -> startVoiceAssist(
+                                    "steering_long_click",
+                                    allowCancelIfActive = VoiceControlPolicy.shouldAllowCancelForSource("steering_long_click", true),
+                                )
                                 KeyEvent.KEYCODE_MEDIA_REWIND         /* 89*/ -> handleHomeAction()
                                 KeyEvent.KEYCODE_MEDIA_FAST_FORWARD   /* 90*/ -> CoreApi.moveSecondTaskToFrontOnDisplay(currentMainPaneDisplayId())
                                 else -> showHudToast(getString(R.string.toast_steering_long_press_not_set, action))
@@ -490,6 +526,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                     override fun onAvailableDisplay(displayId: Int, create: Boolean) {
                         this@AaMainFragment.displayId = displayId
                         NavNotificationBus.targetDisplayId = displayId
+                        syncDisplayImePolicy()
                         runMain {
                             if (baseBinding.tvDisplay.isAvailable) {
                                 baseBinding.tvDisplay.surfaceTexture?.let { attachPrimarySurfaceIfNeeded(it) }
@@ -602,6 +639,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         prewarmedSecondaryPackage = null
         releasePrimarySurface(detachFromDisplay = false)
         detachSecondarySurface()
+        CoreApi.clearPhoneNavSubDisplay()
         CoreApi.onDestroyDisplay()
         tryOrNull {
             this@AaMainFragment.requireContext().unregisterReceiver(broadcastReceiver)
@@ -644,12 +682,27 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
 
     private fun setupCarNavigationBridge() {
         carNavigationBridge = CarNavigationBridge(requireContext()) { snapshot ->
+            navVisualAnalyzer?.updateClusterNavState(
+                relayEnabled = snapshot.relayEnabled,
+                clusterStarted = snapshot.clusterStarted,
+                navActiveOnCluster = snapshot.navActiveOnCluster,
+                hasGuidance = snapshot.guidance != null,
+            )
             renderNavSnapshot(snapshot)
         }
         navVisualAnalyzer = NavVisualScreenAnalyzer(
             context = requireContext(),
             windowProvider = { AaDisplayActivityKt.currentWindow() },
             targetViewProvider = { if (isForeground && baseBinding.tvDisplay.isAvailable) baseBinding.tvDisplay else null },
+            onPhoneNavColumnFrame = { bytes ->
+                if (bytes != null) {
+                    val fitMode = AADisplayConfig.PhoneNavSubDisplayFitMode.get(config)
+                        ?: io.github.nitsuya.aa.display.util.PhoneNavSubDisplayFitMode.FIT_VERTICAL.configValue
+                    CoreApi.updatePhoneNavSubDisplay(bytes, fitMode)
+                } else {
+                    CoreApi.clearPhoneNavSubDisplay()
+                }
+            },
         )
         voiceMicTapController = VoiceMicTapController(
             displayIdProvider = { displayId },
@@ -702,6 +755,8 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     private fun refreshNavConfig() {
         val relayEnabled = AADisplayConfig.CarNavClusterEnabled.get(config)
         val captureEnabled = AADisplayConfig.CarNavCaptureEnabled.get(config)
+        val phoneSubDisplayEnabled = AADisplayConfig.PhoneNavSubDisplayEnabled.get(config)
+        val phoneSubDisplayMaskBg = AADisplayConfig.PhoneNavSubDisplayMaskBg.get(config)
         val debugEnabled = AADisplayConfig.CarNavDebugEnabled.get(config)
         val pollIntervalMs = NavClusterCommandPolicy.normalizePollIntervalMs(
             AADisplayConfig.CarNavPollIntervalMs.get(config),
@@ -716,6 +771,8 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             baseBinding.tvNavDebug.visibility = if (debugEnabled) View.VISIBLE else View.GONE
         }
         navVisualAnalyzer?.setPollIntervalMs(pollIntervalMs)
+        navVisualAnalyzer?.setPhoneSubDisplayEnabled(phoneSubDisplayEnabled)
+        navVisualAnalyzer?.setPhoneSubDisplayMaskBg(phoneSubDisplayMaskBg)
         carNavigationBridge?.updateConfig(
             relayEnabled = relayEnabled,
             captureEnabled = captureEnabled,
@@ -724,11 +781,12 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             customBitmapEnabled = customBitmapEnabled,
             protocolMode = protocolMode,
         )
-        if (relayEnabled || captureEnabled) {
+        if (relayEnabled || captureEnabled || phoneSubDisplayEnabled) {
             navVisualAnalyzer?.start()
         } else {
             hudToastHandler.removeCallbacks(hideHudToastRunnable)
-        navVisualAnalyzer?.stop()
+            navVisualAnalyzer?.stop()
+            CoreApi.clearPhoneNavSubDisplay()
         }
     }
 
@@ -1637,6 +1695,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             override fun onAvailableDisplay(displayId: Int, create: Boolean) {
                 this@AaMainFragment.displayId = displayId
                 NavNotificationBus.targetDisplayId = displayId
+                syncDisplayImePolicy()
                 runMain {
                     if (isAdded) {
                         attachPrimarySurfaceIfNeeded(surface)

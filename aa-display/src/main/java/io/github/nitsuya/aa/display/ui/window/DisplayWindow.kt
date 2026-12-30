@@ -5,7 +5,13 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ActivityInfo
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.PixelFormat
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.os.Binder
 import android.os.CountDownTimer
 import android.os.Handler
@@ -32,6 +38,9 @@ import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.AcquiredResource
 import io.github.nitsuya.aa.display.util.BlackoutMode
+import io.github.nitsuya.aa.display.util.PhoneDisplayPriorState
+import io.github.nitsuya.aa.display.util.PhoneNavSubDisplayFitMode
+import io.github.nitsuya.aa.display.util.PhoneNavSubDisplayPolicy
 import io.github.nitsuya.aa.display.util.PowerPressPolicy
 import io.github.nitsuya.aa.display.util.VoiceControlPolicy
 import io.github.nitsuya.aa.display.util.tryOrNull
@@ -94,6 +103,21 @@ class DisplayWindow(
         val latestConfig = CoreManagerService.reloadConfig()
         if (!AADisplayConfig.AutoBlackoutOnConnect.get(latestConfig)) return@Runnable
         if (!mScreenOffReplaceLockScreen || !mDisplayPower) return@Runnable
+        if (mNavSubDisplayView != null) {
+            val doubleTapVoiceEnabled = AADisplayConfig.BlackoutDoubleTapVoiceEnabled.get(latestConfig)
+            val mode = VoiceControlPolicy.resolveBlackoutMode(
+                screenOffReplaceLockScreen = mScreenOffReplaceLockScreen,
+                blackOverlayFallback = mBlackOverlayFallback,
+                doubleTapVoiceEnabled = doubleTapVoiceEnabled,
+            )
+            mNavSubDisplayPriorState = if (mode == BlackoutMode.FORCE_BLACK_OVERLAY) {
+                PhoneDisplayPriorState.BLACKOUT_OVERLAY
+            } else {
+                PhoneDisplayPriorState.PHYSICAL_POWER_OFF
+            }
+            log(TAG, "autoBlackoutRunnable: deferred until nav sub-display closes (prior=$mNavSubDisplayPriorState)")
+            return@Runnable
+        }
         log(TAG, "autoBlackoutRunnable: triggering blackout")
         toggleDisplayPower(false)
     }
@@ -679,11 +703,399 @@ class DisplayWindow(
         return token
     }
 
+    // --- Phone Nav Sub-Display Overlay ---
+
+    @Volatile
+    private var mNavSubDisplayView: FrameLayout? = null
+    private var mNavSubDisplayImageView: ImageView? = null
+    private var mNavSubDisplayWindowManager: WindowManager? = null
+    private var mNavSubDisplayBitmap: Bitmap? = null
+    private var mNavSubDisplayFitMode: PhoneNavSubDisplayFitMode = PhoneNavSubDisplayFitMode.FIT_VERTICAL
+    private var mNavSubDisplayPriorState: PhoneDisplayPriorState? = null
+
+    fun updatePhoneNavSubDisplay(imageBytes: ByteArray?, fitModeRaw: String?) {
+        if (mIsDestroyed || imageBytes == null || imageBytes.isEmpty()) return
+        val decodeOpts = BitmapFactory.Options().apply { inScaled = false }
+        val decoded = runCatching {
+            BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts)
+        }.getOrNull() ?: return
+        val displayBmp = runCatching {
+            val w = decoded.width
+            val h = decoded.height
+            if (w >= 3 && h >= 3) {
+                val pixels = IntArray(w * h)
+                decoded.getPixels(pixels, 0, w, 0, 0, w, h)
+                val sharpened = PhoneNavSubDisplayPolicy.applyMildSharpen(pixels, w, h)
+                Bitmap.createBitmap(sharpened, w, h, Bitmap.Config.ARGB_8888)
+            } else {
+                decoded
+            }
+        }.getOrElse {
+            log(TAG, "applyMildSharpen failed; using unsharpened bitmap", it)
+            decoded
+        }
+        if (displayBmp !== decoded && !decoded.isRecycled) {
+            decoded.recycle()
+        }
+        val fitMode = PhoneNavSubDisplayFitMode.fromConfig(fitModeRaw)
+        val posted = mainHandler.post {
+            if (mIsDestroyed) {
+                if (!displayBmp.isRecycled) displayBmp.recycle()
+                return@post
+            }
+            mNavSubDisplayFitMode = fitMode
+            if (mNavSubDisplayView == null && !ensureNavSubDisplayOverlayAdded()) {
+                if (!displayBmp.isRecycled) displayBmp.recycle()
+                return@post
+            }
+            val prevBmp = mNavSubDisplayBitmap
+            mNavSubDisplayBitmap = displayBmp
+            mNavSubDisplayImageView?.let { iv ->
+                displayBmp.density = iv.resources.displayMetrics.densityDpi
+                iv.setImageBitmap(displayBmp)
+                applyNavSubDisplayMatrix()
+                iv.invalidate()
+            }
+            if (prevBmp != null && prevBmp !== displayBmp && !prevBmp.isRecycled) {
+                prevBmp.recycle()
+            }
+        }
+        if (!posted && !displayBmp.isRecycled) {
+            displayBmp.recycle()
+        }
+    }
+
+    private fun ensureNavSubDisplayOverlayAdded(): Boolean {
+        if (mNavSubDisplayView != null) return true
+        // Save and exit prior blackout/power-off state so guidance is visible.
+        when {
+            mBlackoutView != null -> {
+                mNavSubDisplayPriorState = PhoneDisplayPriorState.BLACKOUT_OVERLAY
+                hideBlackoutOverlay()
+            }
+            !mDisplayPower -> {
+                mNavSubDisplayPriorState = PhoneDisplayPriorState.PHYSICAL_POWER_OFF
+                synchronized(displayPowerLock) {
+                    val token = getDisplayToken()
+                    if (token != null) {
+                        runCatching {
+                            setSurfaceControlPowerMode(token, SurfaceControlHidden.POWER_MODE_NORMAL)
+                        }.onFailure {
+                            log(TAG, "ensureNavSubDisplayOverlayAdded: POWER_MODE_NORMAL failed", it)
+                        }
+                    }
+                    mDisplayPower = true
+                }
+            }
+            else -> {
+                mNavSubDisplayPriorState = PhoneDisplayPriorState.NORMAL_ON
+            }
+        }
+
+        val buildParams: (Int) -> WindowManager.LayoutParams = { windowType ->
+            WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                WindowManager.LayoutParams.MATCH_PARENT,
+                windowType,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                PixelFormat.OPAQUE,
+            ).apply {
+                gravity = Gravity.START or Gravity.TOP
+                screenOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+        }
+
+        val tryAddWithType: (Int, String) -> Boolean = { windowType, label ->
+            runCatching {
+                val (targetContext, targetWm) = resolveDefaultDisplayWindowContext(windowType)
+                val gestureDetector = GestureDetector(
+                    targetContext,
+                    object : GestureDetector.SimpleOnGestureListener() {
+                        override fun onDown(e: MotionEvent): Boolean = true
+                        override fun onDoubleTap(e: MotionEvent): Boolean {
+                            onBlackoutDoubleTap()
+                            return true
+                        }
+                    },
+                )
+                val imageView = ImageView(targetContext).apply {
+                    scaleType = ImageView.ScaleType.MATRIX
+                    layoutParams = FrameLayout.LayoutParams(
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                        FrameLayout.LayoutParams.MATCH_PARENT,
+                    )
+                    addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+                        if ((right - left) != (oldRight - oldLeft) || (bottom - top) != (oldBottom - oldTop)) {
+                            applyNavSubDisplayMatrix()
+                        }
+                    }
+                }
+                val container = FrameLayout(targetContext).apply {
+                    setBackgroundColor(Color.BLACK)
+                    isClickable = true
+                    isFocusable = false
+                    addView(imageView)
+                    setOnTouchListener { v, event ->
+                        val handled = gestureDetector.onTouchEvent(event)
+                        if (handled) {
+                            runCatching { v.performHapticFeedback(HapticFeedbackConstants.CONFIRM) }
+                        }
+                        true
+                    }
+                }
+                targetWm.addView(container, buildParams(windowType))
+                mNavSubDisplayView = container
+                mNavSubDisplayImageView = imageView
+                mNavSubDisplayWindowManager = targetWm
+                log(TAG, "showNavSubDisplayOverlay: active via $label")
+                true
+            }.onFailure {
+                log(TAG, "showNavSubDisplayOverlay failed via $label", it)
+            }.getOrDefault(false)
+        }
+
+        @Suppress("DEPRECATION")
+        val primaryType = WindowManager.LayoutParams.TYPE_SYSTEM_ERROR
+        val added = tryAddWithType(primaryType, "TYPE_SYSTEM_ERROR") ||
+            tryAddWithType(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, "TYPE_APPLICATION_OVERLAY")
+        if (!added) {
+            val prior = mNavSubDisplayPriorState
+            mNavSubDisplayPriorState = null
+            if (!mIsDestroyed) {
+                restorePriorStateAfterNavSubDisplay(prior)
+            }
+        }
+        return added
+    }
+
+    private fun applyNavSubDisplayMatrix() {
+        val iv = mNavSubDisplayImageView ?: return
+        val bmp = mNavSubDisplayBitmap ?: return
+        if (bmp.isRecycled || iv.width <= 0 || iv.height <= 0) return
+        val transform = PhoneNavSubDisplayPolicy.computeImageFitTransform(
+            bitmapWidth = bmp.width,
+            bitmapHeight = bmp.height,
+            viewWidth = iv.width,
+            viewHeight = iv.height,
+            fitMode = mNavSubDisplayFitMode,
+        )
+        iv.imageMatrix = Matrix().apply {
+            setScale(transform.scale, transform.scale)
+            postTranslate(transform.dx, transform.dy)
+        }
+    }
+
+    private fun removeNavSubDisplayOverlayView() {
+        val view = mNavSubDisplayView
+        val wm = mNavSubDisplayWindowManager ?: Instances.windowManager
+        if (view != null) {
+            runCatching { wm.removeView(view) }.onFailure {
+                log(TAG, "removeNavSubDisplayOverlayView failed", it)
+            }
+        }
+        mNavSubDisplayImageView?.setImageDrawable(null)
+        mNavSubDisplayBitmap?.takeIf { !it.isRecycled }?.recycle()
+        mNavSubDisplayBitmap = null
+        mNavSubDisplayImageView = null
+        mNavSubDisplayWindowManager = null
+        mNavSubDisplayView = null
+    }
+
+    private fun restorePriorStateAfterNavSubDisplay(prior: PhoneDisplayPriorState?) {
+        when (prior) {
+            PhoneDisplayPriorState.BLACKOUT_OVERLAY -> showBlackoutOverlay()
+            PhoneDisplayPriorState.PHYSICAL_POWER_OFF -> toggleDisplayPower(false)
+            PhoneDisplayPriorState.NORMAL_ON, null -> Unit
+        }
+    }
+
+    fun clearPhoneNavSubDisplay() {
+        mainHandler.post {
+            val hadOverlay = mNavSubDisplayView != null
+            removeNavSubDisplayOverlayView()
+            val prior = mNavSubDisplayPriorState
+            mNavSubDisplayPriorState = null
+            if (hadOverlay && !mIsDestroyed) {
+                log(TAG, "clearPhoneNavSubDisplay: restoring prior=$prior")
+                restorePriorStateAfterNavSubDisplay(prior)
+            }
+        }
+    }
+
     // --- Black Overlay Fallback ---
 
     @Volatile
     private var mBlackoutView: View? = null
     private var mBlackoutWindowManager: WindowManager? = null
+    @Volatile
+    private var mImeBackdropView: View? = null
+    private var mImeBackdropWindowManager: WindowManager? = null
+    private var mImeBackdropParams: WindowManager.LayoutParams? = null
+    private var mLastImeBackdropHeight: Int = 0
+    private var mImePriorState: PhoneDisplayPriorState? = null
+    private var mImeHidNavSubDisplay: Boolean = false
+
+    private fun resolveImeBackdropHeightPx(targetContext: Context, imeTopPx: Int): Int {
+        val displayH = targetContext.resources.displayMetrics.heightPixels.coerceAtLeast(400)
+        return if (imeTopPx in 100 until displayH) {
+            imeTopPx
+        } else {
+            (displayH * 0.45f).toInt()
+        }
+    }
+
+    private fun showImeBackdropOverlay(imeTopPx: Int): Boolean {
+        if (mImeBackdropView != null) {
+            updateImeBackdropHeight(imeTopPx)
+            return true
+        }
+        val windowType = WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
+        return runCatching {
+            val (targetContext, targetWm) = resolveDefaultDisplayWindowContext(windowType)
+            val heightPx = resolveImeBackdropHeightPx(targetContext, imeTopPx)
+            val params = WindowManager.LayoutParams(
+                WindowManager.LayoutParams.MATCH_PARENT,
+                heightPx,
+                windowType,
+                WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+                    or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                    or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                    or WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON,
+                PixelFormat.OPAQUE,
+            ).apply {
+                gravity = Gravity.START or Gravity.TOP
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+            }
+            val view = View(targetContext).apply {
+                setBackgroundColor(Color.BLACK)
+                isClickable = true
+                isFocusable = false
+            }
+            targetWm.addView(view, params)
+            mImeBackdropView = view
+            mImeBackdropWindowManager = targetWm
+            mImeBackdropParams = params
+            mLastImeBackdropHeight = heightPx
+            log(TAG, "showImeBackdropOverlay: active height=$heightPx (imeTopPx=$imeTopPx)")
+            true
+        }.onFailure {
+            log(TAG, "showImeBackdropOverlay failed", it)
+        }.getOrDefault(false)
+    }
+
+    private fun updateImeBackdropHeight(imeTopPx: Int) {
+        val view = mImeBackdropView ?: return
+        val params = mImeBackdropParams ?: return
+        if (imeTopPx <= 0) return
+        val targetWm = mImeBackdropWindowManager ?: Instances.windowManager
+        val newH = resolveImeBackdropHeightPx(view.context, imeTopPx)
+        if (newH != mLastImeBackdropHeight) {
+            params.height = newH
+            runCatching {
+                targetWm.updateViewLayout(view, params)
+                mLastImeBackdropHeight = newH
+                log(TAG, "updateImeBackdropHeight: height=$newH")
+            }.onFailure {
+                log(TAG, "updateImeBackdropHeight failed", it)
+            }
+        }
+    }
+
+    private fun removeImeBackdropOverlay() {
+        val view = mImeBackdropView ?: return
+        val targetWm = mImeBackdropWindowManager ?: Instances.windowManager
+        runCatching {
+            targetWm.removeView(view)
+        }.onFailure {
+            log(TAG, "removeImeBackdropOverlay failed", it)
+        }
+        mImeBackdropWindowManager = null
+        mImeBackdropView = null
+        mImeBackdropParams = null
+        mLastImeBackdropHeight = 0
+    }
+
+    fun setPhoneImeActive(active: Boolean, imeTopPx: Int = 0) {
+        mainHandler.post {
+            if (active) {
+                if (mIsDestroyed) return@post
+                if (mImeBackdropView != null) {
+                    updateImeBackdropHeight(imeTopPx)
+                    return@post
+                }
+                if (mImeHidNavSubDisplay || mImePriorState != null) return@post
+                when {
+                    mNavSubDisplayView != null -> {
+                        val backdropShown = showImeBackdropOverlay(imeTopPx)
+                        mImeHidNavSubDisplay = true
+                        mImePriorState = null
+                        mNavSubDisplayView?.visibility = View.GONE
+                        log(TAG, "setPhoneImeActive(true): hid nav sub-display backdrop=$backdropShown imeTopPx=$imeTopPx")
+                    }
+                    mBlackoutView != null -> {
+                        val backdropShown = showImeBackdropOverlay(imeTopPx)
+                        mImePriorState = PhoneDisplayPriorState.BLACKOUT_OVERLAY
+                        mImeHidNavSubDisplay = false
+                        hideBlackoutOverlay()
+                        log(TAG, "setPhoneImeActive(true): released blackout overlay backdrop=$backdropShown imeTopPx=$imeTopPx")
+                    }
+                    !mDisplayPower -> {
+                        val backdropShown = showImeBackdropOverlay(imeTopPx)
+                        mImePriorState = PhoneDisplayPriorState.PHYSICAL_POWER_OFF
+                        mImeHidNavSubDisplay = false
+                        synchronized(displayPowerLock) {
+                            val token = getDisplayToken()
+                            if (token != null) {
+                                runCatching {
+                                    setSurfaceControlPowerMode(token, SurfaceControlHidden.POWER_MODE_NORMAL)
+                                }.onFailure {
+                                    log(TAG, "setPhoneImeActive(true): POWER_MODE_NORMAL failed", it)
+                                }
+                            }
+                            mDisplayPower = true
+                        }
+                        log(TAG, "setPhoneImeActive(true): woke physical display backdrop=$backdropShown imeTopPx=$imeTopPx")
+                    }
+                }
+            } else {
+                if (mImeBackdropView == null && !mImeHidNavSubDisplay && mImePriorState == null) return@post
+                val prior = mImePriorState
+                val restoreSubDisplay = mImeHidNavSubDisplay
+                mImePriorState = null
+                mImeHidNavSubDisplay = false
+                if (!mIsDestroyed) {
+                    when {
+                        restoreSubDisplay -> {
+                            mNavSubDisplayView?.visibility = View.VISIBLE
+                            removeImeBackdropOverlay()
+                            log(TAG, "setPhoneImeActive(false): restored nav sub-display")
+                        }
+                        prior == PhoneDisplayPriorState.BLACKOUT_OVERLAY -> {
+                            showBlackoutOverlay()
+                            removeImeBackdropOverlay()
+                            log(TAG, "setPhoneImeActive(false): restored blackout overlay")
+                        }
+                        prior == PhoneDisplayPriorState.PHYSICAL_POWER_OFF -> {
+                            removeImeBackdropOverlay()
+                            toggleDisplayPower(false)
+                            log(TAG, "setPhoneImeActive(false): restored physical power off")
+                        }
+                        else -> {
+                            removeImeBackdropOverlay()
+                        }
+                    }
+                } else {
+                    removeImeBackdropOverlay()
+                }
+            }
+        }
+    }
 
     private fun resolveDefaultDisplayWindowContext(windowType: Int): Pair<Context, WindowManager> {
         val defaultDisplay = runCatching {
@@ -871,6 +1283,12 @@ class DisplayWindow(
         // Turning ON: always succeed
         if (displayPower) {
             cancelAutoBlackout()
+            mImePriorState = null
+            mImeHidNavSubDisplay = false
+            runOnMainSync { removeImeBackdropOverlay() }
+            if (mNavSubDisplayView != null) {
+                mNavSubDisplayPriorState = PhoneDisplayPriorState.NORMAL_ON
+            }
             hideBlackoutOverlay()
             synchronized(displayPowerLock) {
                 val token = getDisplayToken()
@@ -887,6 +1305,15 @@ class DisplayWindow(
                 mDisplayPower = true
             }
             return true
+        }
+
+        // Turning OFF: remove active IME backdrop / nav sub-display overlay first
+        mImePriorState = null
+        mImeHidNavSubDisplay = false
+        runOnMainSync { removeImeBackdropOverlay() }
+        if (mNavSubDisplayView != null) {
+            mNavSubDisplayPriorState = null
+            runOnMainSync { removeNavSubDisplayOverlayView() }
         }
 
         // Turning OFF: force black overlay when double-tap voice trigger is enabled
@@ -1003,6 +1430,11 @@ class DisplayWindow(
 
     private fun close() {
         mChangeAlphaCountDownTimer.cancel()
+        mImePriorState = null
+        mImeHidNavSubDisplay = false
+        removeImeBackdropOverlay()
+        mNavSubDisplayPriorState = null
+        removeNavSubDisplayOverlayView()
         hideBlackoutOverlay()
         hideMirror()
         hideController()

@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.os.Handler
@@ -30,6 +31,11 @@ import io.github.nitsuya.aa.display.nav.NavNotificationSnapshot
 import io.github.nitsuya.aa.display.nav.NavVisualBannerDetector
 import io.github.nitsuya.aa.display.nav.NormalizedRect
 import io.github.nitsuya.aa.display.nav.OcrTextBox
+import io.github.nitsuya.aa.display.service.NavAccessibilityService
+import io.github.nitsuya.aa.display.util.ColumnPanelShape
+import io.github.nitsuya.aa.display.util.PanelShapeStabilizerState
+import io.github.nitsuya.aa.display.util.PhoneNavSubDisplayPolicy
+import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -39,6 +45,7 @@ class NavVisualScreenAnalyzer(
     private val context: Context,
     private val windowProvider: () -> Window?,
     private val targetViewProvider: () -> View?,
+    private val onPhoneNavColumnFrame: ((ByteArray?) -> Unit)? = null,
 ) {
     companion object {
         private const val TAG = "AADisplay_NavVisual"
@@ -47,11 +54,13 @@ class NavVisualScreenAnalyzer(
         private const val MAX_CAPTURE_WIDTH = 960
         private const val SCAN_WIDTH = 320
         private const val OCR_TIMEOUT_MS = 2_000L
+        private const val MAX_PHONE_BINDER_BYTES = 450_000
         private const val DEFAULT_MOVILINK_PKG = "jp.co.toyotaconnected.tlbsapp"
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val inFlight = AtomicBoolean(false)
+    private val phoneCopyInFlight = AtomicBoolean(false)
     private val versionCache = ConcurrentHashMap<String, Pair<Long?, String?>>()
     private val lock = Any()
 
@@ -59,18 +68,46 @@ class NavVisualScreenAnalyzer(
     private var copyHandler: Handler? = null
     private var recognizer: TextRecognizer? = null
     private var reusableBmp: Bitmap? = null
+    private var reusablePhoneColBmp: Bitmap? = null
+    private var reusablePhoneMaskedBmp: Bitmap? = null
 
     @Volatile
     private var running = false
+    @Volatile
+    private var phoneSubDisplayEnabled: Boolean = false
+    @Volatile
+    private var phoneSubDisplayMaskBg: Boolean = false
+    @Volatile
+    private var clusterRelayEnabled: Boolean = false
+    @Volatile
+    private var clusterStarted: Boolean = false
+    @Volatile
+    private var clusterNavActive: Boolean = false
+    @Volatile
+    private var clusterHasGuidance: Boolean = false
     @Volatile
     private var pollIntervalMs: Long = DEFAULT_POLL_INTERVAL_MS
     private var consecutiveMisses = 0
     private var lastActivePkg: String? = null
     private var lastFingerprint: String? = null
     private var lastBannerPixelSignature: Long? = null
+    private var cachedColumnWidthRatio: Float? = null
+    private var lastBannerLeftRatio: Float? = null
+    private var lastBannerTopRatio: Float? = null
+    private var lastBannerRightRatio: Float? = null
+    private var lastBannerBottomRatio: Float? = null
+    private var panelShapeStabilizer = PanelShapeStabilizerState()
+    private var cachedYahooRightLeftRatio: Float? = null
+    private var cachedYahooTopCropRatio: Float? = null
+    private var phoneColumnRightAligned: Boolean = false
+    private var phoneNavActive = false
+    private var lastPhoneFrameSignature: Long? = null
     private var lastFrameW: Int = 0
     private var lastFrameH: Int = 0
+    private var lastNativeViewW: Int = 0
+    private var lastNativeViewH: Int = 0
     private var lastLoggedDiagKey: String? = null
+    private var lastLoggedA11yPanelSummary: String? = null
 
     private val pollRunnable = object : Runnable {
         override fun run() {
@@ -92,6 +129,73 @@ class NavVisualScreenAnalyzer(
         if (running) {
             mainHandler.removeCallbacks(pollRunnable)
             mainHandler.postDelayed(pollRunnable, normalized)
+        }
+    }
+
+    private fun resetPhoneColumnCropCaches() {
+        cachedColumnWidthRatio = null
+        lastBannerLeftRatio = null
+        lastBannerTopRatio = null
+        lastBannerRightRatio = null
+        lastBannerBottomRatio = null
+        panelShapeStabilizer = PanelShapeStabilizerState()
+        lastLoggedA11yPanelSummary = null
+        cachedYahooRightLeftRatio = null
+        cachedYahooTopCropRatio = null
+        phoneColumnRightAligned = false
+    }
+
+    fun setPhoneSubDisplayEnabled(enabled: Boolean) {
+        phoneSubDisplayEnabled = enabled
+        if (!enabled) {
+            resetPhoneColumnCropCaches()
+            clearPhoneNavSubDisplayIfActive()
+        }
+    }
+
+    fun setPhoneSubDisplayMaskBg(enabled: Boolean) {
+        if (phoneSubDisplayMaskBg == enabled) return
+        phoneSubDisplayMaskBg = enabled
+        panelShapeStabilizer = PanelShapeStabilizerState()
+        lastPhoneFrameSignature = null
+    }
+
+    fun updateClusterNavState(
+        relayEnabled: Boolean,
+        clusterStarted: Boolean,
+        navActiveOnCluster: Boolean,
+        hasGuidance: Boolean,
+    ) {
+        this.clusterRelayEnabled = relayEnabled
+        this.clusterStarted = clusterStarted
+        this.clusterNavActive = navActiveOnCluster
+        this.clusterHasGuidance = hasGuidance
+        val allowed = isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = lastActivePkg != null)
+        if (!allowed) {
+            resetPhoneColumnCropCaches()
+            clearPhoneNavSubDisplayIfActive()
+        } else if (!phoneNavActive && running && phoneSubDisplayEnabled) {
+            mainHandler.removeCallbacks(pollRunnable)
+            mainHandler.post(pollRunnable)
+        }
+    }
+
+    private fun isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance: Boolean): Boolean =
+        PhoneNavSubDisplayPolicy.shouldShowPhoneNavSubDisplay(
+            featureEnabled = phoneSubDisplayEnabled,
+            clusterRelayEnabled = clusterRelayEnabled,
+            clusterStarted = clusterStarted,
+            navActiveOnCluster = clusterNavActive,
+            hasClusterGuidance = clusterHasGuidance,
+            hasVerifiedVisualGuidance = hasVerifiedVisualGuidance,
+        )
+
+    private fun clearPhoneNavSubDisplayIfActive() {
+        val wasActive = phoneNavActive
+        phoneNavActive = false
+        lastPhoneFrameSignature = null
+        if (wasActive) {
+            onPhoneNavColumnFrame?.invoke(null)
         }
     }
 
@@ -119,7 +223,7 @@ class NavVisualScreenAnalyzer(
     fun stop() {
         val prevPkg: String?
         synchronized(lock) {
-            if (!running && copyThread == null && recognizer == null && reusableBmp == null) return
+            if (!running && copyThread == null && recognizer == null && reusableBmp == null && reusablePhoneColBmp == null && reusablePhoneMaskedBmp == null) return
             running = false
             mainHandler.removeCallbacks(pollRunnable)
             prevPkg = lastActivePkg
@@ -128,18 +232,28 @@ class NavVisualScreenAnalyzer(
             lastBannerPixelSignature = null
             lastFrameW = 0
             lastFrameH = 0
+            lastNativeViewW = 0
+            lastNativeViewH = 0
             lastLoggedDiagKey = null
+            lastLoggedA11yPanelSummary = null
             consecutiveMisses = 0
             NavNotificationBus.lastVisualDiag = "-"
             runCatching { recognizer?.close() }
             recognizer = null
             runCatching { reusableBmp?.takeIf { !it.isRecycled }?.recycle() }
             reusableBmp = null
+            runCatching { reusablePhoneColBmp?.takeIf { !it.isRecycled }?.recycle() }
+            reusablePhoneColBmp = null
+            runCatching { reusablePhoneMaskedBmp?.takeIf { !it.isRecycled }?.recycle() }
+            reusablePhoneMaskedBmp = null
             copyHandler = null
             runCatching { copyThread?.quitSafely() }
             copyThread = null
         }
         inFlight.set(false)
+        phoneCopyInFlight.set(false)
+        resetPhoneColumnCropCaches()
+        clearPhoneNavSubDisplayIfActive()
         if (prevPkg != null) {
             NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
         }
@@ -245,8 +359,36 @@ class NavVisualScreenAnalyzer(
         }
     }
 
+    private fun obtainReusablePhoneColBitmap(width: Int, height: Int): Bitmap {
+        synchronized(lock) {
+            val existing = reusablePhoneColBmp
+            if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+                return existing
+            }
+            existing?.takeIf { !it.isRecycled }?.recycle()
+            return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                reusablePhoneColBmp = it
+            }
+        }
+    }
+
+    private fun obtainReusablePhoneMaskedBitmap(width: Int, height: Int): Bitmap {
+        synchronized(lock) {
+            val existing = reusablePhoneMaskedBmp
+            if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+                return existing
+            }
+            existing?.takeIf { !it.isRecycled }?.recycle()
+            return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                reusablePhoneMaskedBmp = it
+            }
+        }
+    }
+
     private fun requestCapture() {
-        if (!running || !NavNotificationBus.isActive()) {
+        val needCluster = NavNotificationBus.isActive()
+        val needPhoneSub = phoneSubDisplayEnabled
+        if (!running || (!needCluster && !needPhoneSub)) {
             NavNotificationBus.lastVisualDiag = "IDLE"
             return
         }
@@ -255,12 +397,13 @@ class NavVisualScreenAnalyzer(
             return
         }
         val nowElapsed = SystemClock.elapsedRealtime()
-        if (!NavVisualBannerDetector.prefersVisualTopBanner(NavNotificationBus.lastForegroundPackage) &&
+        val accessibilitySuppressed = !NavVisualBannerDetector.prefersVisualTopBanner(NavNotificationBus.lastForegroundPackage) &&
             nowElapsed - NavNotificationBus.lastAccessibilityDispatchElapsedMs < ACCESSIBILITY_SUPPRESS_MS
-        ) {
+        if (accessibilitySuppressed && !needPhoneSub) {
             NavNotificationBus.lastVisualDiag = "ACC_OK"
             return
         }
+        val skipOcr = accessibilitySuppressed
         if (!inFlight.compareAndSet(false, true)) return
 
         val window = windowProvider()
@@ -287,7 +430,7 @@ class NavVisualScreenAnalyzer(
                 { copyResult ->
                     try {
                         if (copyResult == PixelCopy.SUCCESS) {
-                            analyzeBitmap(bmp)
+                            analyzeBitmap(bmp, skipOcr = skipOcr, window = window, viewSrcRect = srcRect)
                         } else {
                             setVisualDiag("PC_ERR:$copyResult", bmp.width, bmp.height)
                         }
@@ -319,6 +462,8 @@ class NavVisualScreenAnalyzer(
         lastFingerprint = null
         lastBannerPixelSignature = null
         consecutiveMisses = 0
+        resetPhoneColumnCropCaches()
+        clearPhoneNavSubDisplayIfActive()
         if (prevPkg != null) {
             lastLoggedDiagKey = null
             NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
@@ -326,9 +471,14 @@ class NavVisualScreenAnalyzer(
         setVisualDiag("EXCLUDED")
     }
 
-    private fun analyzeBitmap(frame: Bitmap) {
+    private fun analyzeBitmap(
+        frame: Bitmap,
+        skipOcr: Boolean = false,
+        window: Window? = null,
+        viewSrcRect: Rect? = null,
+    ) {
         try {
-            if (!running || !NavNotificationBus.isActive()) {
+            if (!running || (!NavNotificationBus.isActive() && !phoneSubDisplayEnabled)) {
                 NavNotificationBus.lastVisualDiag = "IDLE"
                 return
             }
@@ -343,10 +493,19 @@ class NavVisualScreenAnalyzer(
                 setVisualDiag("NO_BMP", fw, fh)
                 return
             }
-            if (fw != lastFrameW || fh != lastFrameH) {
+            val nativeViewW = viewSrcRect?.width() ?: 0
+            val nativeViewH = viewSrcRect?.height() ?: 0
+            val nativeChanged = viewSrcRect != null && (nativeViewW != lastNativeViewW || nativeViewH != lastNativeViewH)
+            if (fw != lastFrameW || fh != lastFrameH || nativeChanged) {
                 lastFrameW = fw
                 lastFrameH = fh
+                if (viewSrcRect != null) {
+                    lastNativeViewW = nativeViewW
+                    lastNativeViewH = nativeViewH
+                }
                 lastBannerPixelSignature = null
+                lastPhoneFrameSignature = null
+                resetPhoneColumnCropCaches()
             }
 
             val scanW = minOf(SCAN_WIDTH, fw).coerceAtLeast(1)
@@ -361,8 +520,34 @@ class NavVisualScreenAnalyzer(
 
             val fgPkg = NavNotificationBus.lastForegroundPackage?.takeIf { it.isNotBlank() }
             if (NavVisualBannerDetector.prefersVisualTopBanner(fgPkg)) {
-                analyzeYahooTopBanner(frame, scanPixels, scanW, scanH, fgPkg!!)
+                analyzeYahooTopBanner(
+                    frame = frame,
+                    scanPixels = scanPixels,
+                    scanW = scanW,
+                    scanH = scanH,
+                    pkg = fgPkg!!,
+                    skipOcr = skipOcr,
+                    window = window,
+                    viewSrcRect = viewSrcRect,
+                )
                 return
+            }
+            if (fgPkg == null) {
+                val detectedYahoo = NavVisualBannerDetector.detectYahooTopBanner(scanPixels, scanW, scanH)
+                if (detectedYahoo != null) {
+                    analyzeYahooTopBanner(
+                        frame = frame,
+                        scanPixels = scanPixels,
+                        scanW = scanW,
+                        scanH = scanH,
+                        pkg = NavVisualBannerDetector.PKG_YAHOO_CARNAVI,
+                        skipOcr = skipOcr,
+                        window = window,
+                        viewSrcRect = viewSrcRect,
+                        preDetected = detectedYahoo,
+                    )
+                    return
+                }
             }
 
             val banners = NavVisualBannerDetector.detectBlueBanners(scanPixels, scanW, scanH, maxCandidates = 3)
@@ -375,11 +560,31 @@ class NavVisualScreenAnalyzer(
                     lastActivePkg = null
                     lastFingerprint = null
                     lastBannerPixelSignature = null
+                    resetPhoneColumnCropCaches()
+                    clearPhoneNavSubDisplayIfActive()
+                } else if (phoneNavActive) {
+                    if (isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = lastActivePkg != null)) {
+                        if (phoneColumnRightAligned) {
+                            emitYahooPhoneNavColumnIfEnabled(frame, barBounds = null, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+                        } else {
+                            emitPhoneNavColumnIfEnabled(frame, bannerBounds = null, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+                        }
+                    } else {
+                        clearPhoneNavSubDisplayIfActive()
+                    }
                 }
                 setVisualDiag("NO_BANNER", fw, fh)
                 return
             }
-            consecutiveMisses = 0
+
+            if (skipOcr) {
+                if (isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = true)) {
+                    emitPhoneNavColumnIfEnabled(frame, banners[0].bounds, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+                } else {
+                    clearPhoneNavSubDisplayIfActive()
+                }
+                return
+            }
 
             var lastFailureDiag = "NO_BANNER_CROP"
             var firstBannerSig: Long? = null
@@ -431,6 +636,12 @@ class NavVisualScreenAnalyzer(
                     if (candidateIdx == 0) {
                         firstBannerSig = bannerSig
                         if (bannerSig == lastBannerPixelSignature && lastActivePkg != null) {
+                            consecutiveMisses = 0
+                            if (isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = true)) {
+                                emitPhoneNavColumnIfEnabled(frame, banner.bounds, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+                            } else {
+                                clearPhoneNavSubDisplayIfActive()
+                            }
                             return
                         }
                     }
@@ -519,26 +730,32 @@ class NavVisualScreenAnalyzer(
 
                             val turnLabel = arrowAnalysis?.turnSpec?.debugLabel() ?: "-"
                             setVisualDiag("OK:$turnLabel ${cleanedTitle.take(18)}", fw, fh)
+                            consecutiveMisses = 0
                             lastBannerPixelSignature = if (candidateIdx == 0) bannerSig else null
 
                             val fingerprint = "$pkg|$cleanedTitle|$cleanedRoad|${arrowAnalysis?.dHashHex}|${arrowAnalysis?.turnSpec}"
                             if (fingerprint == lastFingerprint) {
                                 arrowIconBitmap?.recycle()
-                                return
-                            }
-
-                            val prevPkg = lastActivePkg
-                            if (prevPkg != null && prevPkg != pkg) {
-                                NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
-                            }
-                            lastActivePkg = pkg
-                            lastFingerprint = fingerprint
-
-                            if (NavNotificationBus.hasListeners()) {
-                                NavNotificationBus.dispatchPosted(snapshot, arrowIconBitmap)
                             } else {
-                                NavNotificationBus.recordStandaloneSampleIfNeeded(context, snapshot)
-                                arrowIconBitmap?.recycle()
+                                val prevPkg = lastActivePkg
+                                if (prevPkg != null && prevPkg != pkg) {
+                                    NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+                                }
+                                lastActivePkg = pkg
+                                lastFingerprint = fingerprint
+
+                                if (NavNotificationBus.hasListeners()) {
+                                    NavNotificationBus.dispatchPosted(snapshot, arrowIconBitmap)
+                                } else {
+                                    NavNotificationBus.recordStandaloneSampleIfNeeded(context, snapshot)
+                                    arrowIconBitmap?.recycle()
+                                }
+                            }
+
+                            if (isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = true)) {
+                                emitPhoneNavColumnIfEnabled(frame, banner.bounds, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+                            } else {
+                                clearPhoneNavSubDisplayIfActive()
                             }
                             return
                         }
@@ -552,11 +769,428 @@ class NavVisualScreenAnalyzer(
                 if (!shouldContinue) return
             }
 
-            lastBannerPixelSignature = if (lastFailureDiag == "OCR_NO_NAV" && banners.size == 1) firstBannerSig else null
+            consecutiveMisses++
+            if (consecutiveMisses >= 3) {
+                lastActivePkg?.let { prevPkg ->
+                    NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+                }
+                lastActivePkg = null
+                lastFingerprint = null
+                lastBannerPixelSignature = null
+                resetPhoneColumnCropCaches()
+                clearPhoneNavSubDisplayIfActive()
+            } else if (!isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = lastActivePkg != null)) {
+                clearPhoneNavSubDisplayIfActive()
+            }
+            lastBannerPixelSignature = if (lastFailureDiag == "OCR_NO_NAV" && banners.size == 1 && lastActivePkg == null) {
+                firstBannerSig
+            } else {
+                null
+            }
             setVisualDiag(lastFailureDiag, fw, fh)
         } catch (t: Throwable) {
             Log.w(TAG, "analyzeBitmap failed", t)
             setVisualDiag("ERR:${t.javaClass.simpleName}")
+        }
+    }
+
+    private fun resolveRefinedColumnRightRatio(
+        frameW: Int,
+        frameH: Int,
+        bannerBounds: NormalizedRect?,
+        scanPixels: IntArray?,
+        scanW: Int,
+        scanH: Int,
+    ): Float? {
+        if (bannerBounds == null || frameW <= frameH || scanPixels == null) return null
+        if (bannerBounds.left > 0.15f || bannerBounds.right !in 0.12f..0.60f) return null
+        return PhoneNavSubDisplayPolicy.detectGuidanceWindowRightRatio(
+            pixels = scanPixels,
+            width = scanW,
+            height = scanH,
+            bannerRightRatio = bannerBounds.right,
+        )
+    }
+
+    private fun updateCachedColumnWidthRatio(
+        frameW: Int,
+        frameH: Int,
+        bounds: NormalizedRect,
+        refinedRightRatio: Float? = null,
+    ) {
+        if (frameW > frameH && bounds.left <= 0.15f && bounds.right in 0.12f..0.60f) {
+            cachedColumnWidthRatio = (refinedRightRatio ?: (bounds.right + PhoneNavSubDisplayPolicy.COLUMN_RIGHT_MARGIN_RATIO))
+                .coerceIn(
+                    PhoneNavSubDisplayPolicy.MIN_LANDSCAPE_COLUMN_WIDTH_RATIO,
+                    PhoneNavSubDisplayPolicy.MAX_LANDSCAPE_COLUMN_WIDTH_RATIO,
+                )
+        }
+    }
+
+    private fun emitPhoneNavColumnIfEnabled(
+        frame: Bitmap,
+        bannerBounds: NormalizedRect?,
+        scanPixels: IntArray? = null,
+        scanW: Int = 0,
+        scanH: Int = 0,
+        window: Window? = null,
+        viewSrcRect: Rect? = null,
+    ) {
+        if (!phoneSubDisplayEnabled || onPhoneNavColumnFrame == null) return
+        phoneColumnRightAligned = false
+        // Lock the acquired column width after initial detection; only re-acquire after
+        // resolution changes (which reset cachedColumnWidthRatio) or navigation restarts.
+        if (cachedColumnWidthRatio == null && bannerBounds != null) {
+            val refinedRightRatio = resolveRefinedColumnRightRatio(
+                frameW = frame.width,
+                frameH = frame.height,
+                bannerBounds = bannerBounds,
+                scanPixels = scanPixels,
+                scanW = scanW,
+                scanH = scanH,
+            )
+            updateCachedColumnWidthRatio(frame.width, frame.height, bannerBounds, refinedRightRatio)
+        }
+
+        if (bannerBounds != null) {
+            lastBannerLeftRatio = bannerBounds.left
+            lastBannerTopRatio = bannerBounds.top
+            lastBannerRightRatio = bannerBounds.right
+            lastBannerBottomRatio = bannerBounds.bottom
+        }
+        val rightRatio = if (frame.width <= frame.height) {
+            1.0f
+        } else {
+            cachedColumnWidthRatio ?: PhoneNavSubDisplayPolicy.DEFAULT_LANDSCAPE_COLUMN_WIDTH_RATIO
+        }
+        val panelShapes: List<ColumnPanelShape>? = if (phoneSubDisplayMaskBg && frame.width > frame.height) {
+            val a11yCapture = NavAccessibilityService.captureLeftColumnPanelNodes(NavNotificationBus.targetDisplayId)
+            val a11yShapes = if (a11yCapture != null) {
+                val (rootBounds, uiNodes) = a11yCapture
+                PhoneNavSubDisplayPolicy.extractPanelShapesFromUiNodes(
+                    rootLeft = rootBounds.left,
+                    rootTop = rootBounds.top,
+                    rootWidth = rootBounds.width(),
+                    rootHeight = rootBounds.height(),
+                    columnRightRatio = rightRatio,
+                    nodes = uiNodes,
+                    bannerTopRatio = bannerBounds?.top ?: lastBannerTopRatio,
+                    bannerBottomRatio = bannerBounds?.bottom ?: lastBannerBottomRatio,
+                )
+            } else {
+                null
+            }
+            if (a11yShapes != null) {
+                val summary = "a11y:${a11yShapes.size}:" + a11yShapes.joinToString(",") {
+                    "${(it.topRatio * 100).roundToInt()}-${(it.bottomRatio * 100).roundToInt()}${if (it.isPill) "P" else ""}"
+                }
+                if (summary != lastLoggedA11yPanelSummary) {
+                    lastLoggedA11yPanelSummary = summary
+                    Log.i(TAG, "phone sub-display mask -> $summary")
+                }
+                panelShapeStabilizer = PanelShapeStabilizerState()
+                a11yShapes
+            } else if (scanPixels != null && scanW > 0 && scanH > 0) {
+                if (lastLoggedA11yPanelSummary != "pixel-fallback") {
+                    lastLoggedA11yPanelSummary = "pixel-fallback"
+                    Log.i(TAG, "phone sub-display mask -> pixel-fallback")
+                }
+                val rawShapes = PhoneNavSubDisplayPolicy.extractMoviLinkPanelShapes(
+                    pixels = scanPixels,
+                    width = scanW,
+                    height = scanH,
+                    columnRightRatio = rightRatio,
+                    bannerLeftRatio = bannerBounds?.left ?: lastBannerLeftRatio,
+                    bannerTopRatio = bannerBounds?.top ?: lastBannerTopRatio,
+                    bannerRightRatio = bannerBounds?.right ?: lastBannerRightRatio,
+                    bannerBottomRatio = bannerBounds?.bottom ?: lastBannerBottomRatio,
+                )
+                val (nextState, stabilizedShapes) = PhoneNavSubDisplayPolicy.stabilizeMoviLinkPanelShapes(
+                    state = panelShapeStabilizer,
+                    detected = rawShapes,
+                )
+                panelShapeStabilizer = nextState
+                stabilizedShapes
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+
+        val handler = synchronized(lock) { copyHandler }
+        if (window != null &&
+            viewSrcRect != null &&
+            handler != null &&
+            running &&
+            viewSrcRect.width() > frame.width &&
+            viewSrcRect.width() >= 4 &&
+            viewSrcRect.height() >= 4
+        ) {
+            if (!phoneCopyInFlight.compareAndSet(false, true)) return
+            val nativeW = PhoneNavSubDisplayPolicy.computeColumnWidthPx(
+                totalWidth = viewSrcRect.width(),
+                totalHeight = viewSrcRect.height(),
+                rightRatio = rightRatio,
+            ).coerceIn(4, viewSrcRect.width())
+            val nativeH = viewSrcRect.height()
+            val colSrcRect = Rect(viewSrcRect.left, viewSrcRect.top, viewSrcRect.left + nativeW, viewSrcRect.bottom)
+            val colBmp = obtainReusablePhoneColBitmap(nativeW, nativeH)
+            runCatching {
+                PixelCopy.request(
+                    window,
+                    colSrcRect,
+                    colBmp,
+                    { res ->
+                        try {
+                            if (res == PixelCopy.SUCCESS) {
+                                encodeAndDispatchPhoneColumn(colBmp, requireLock = true, panelShapes = panelShapes)
+                            }
+                        } finally {
+                            phoneCopyInFlight.set(false)
+                        }
+                    },
+                    handler,
+                )
+            }.onFailure { e ->
+                Log.w(TAG, "native column PixelCopy failed", e)
+                phoneCopyInFlight.set(false)
+            }
+            return
+        }
+
+        val cropW = PhoneNavSubDisplayPolicy.computeColumnWidthPx(
+            totalWidth = frame.width,
+            totalHeight = frame.height,
+            rightRatio = rightRatio,
+        )
+        val cropH = frame.height
+        if (cropW < 4 || cropH < 4) return
+
+        val crop = runCatching {
+            Bitmap.createBitmap(frame, 0, 0, cropW, cropH)
+        }.getOrNull() ?: return
+        try {
+            encodeAndDispatchPhoneColumn(crop, requireLock = false, panelShapes = panelShapes)
+        } finally {
+            if (!crop.isRecycled) crop.recycle()
+        }
+    }
+
+    private fun encodeAndDispatchPhoneColumn(
+        colBmp: Bitmap,
+        requireLock: Boolean,
+        panelShapes: List<ColumnPanelShape>? = null,
+    ) {
+        val encoded: ByteArray? = try {
+            val doEncode: () -> ByteArray? = {
+                if (!running || !phoneSubDisplayEnabled || colBmp.isRecycled) {
+                    null
+                } else {
+                    val bmpToEncode: Bitmap = if (panelShapes != null && panelShapes.isNotEmpty()) {
+                        val outBmp = obtainReusablePhoneMaskedBitmap(colBmp.width, colBmp.height)
+                        outBmp.eraseColor(Color.BLACK)
+                        val canvas = Canvas(outBmp)
+                        val path = Path()
+                        val wf = colBmp.width.toFloat()
+                        val hf = colBmp.height.toFloat()
+                        for (shape in panelShapes) {
+                            val l = (wf * shape.leftRatio).coerceIn(0f, wf)
+                            val t = (hf * shape.topRatio).coerceIn(0f, hf)
+                            val r = (wf * shape.rightRatio).coerceIn(l, wf)
+                            val b = (hf * shape.bottomRatio).coerceIn(t, hf)
+                            if (r <= l || b <= t) continue
+                            path.reset()
+                            val rect = RectF(l, t, r, b)
+                            if (shape.isPill) {
+                                val rad = (b - t) * 0.5f
+                                path.addRoundRect(rect, rad, rad, Path.Direction.CW)
+                            } else {
+                                val topR = (wf * shape.topCornerRadiusRatio).coerceIn(0f, minOf((r - l) * 0.5f, (b - t) * 0.5f))
+                                val botR = (wf * shape.bottomCornerRadiusRatio).coerceIn(0f, minOf((r - l) * 0.5f, (b - t) * 0.5f))
+                                val radii = floatArrayOf(
+                                    topR, topR,
+                                    topR, topR,
+                                    botR, botR,
+                                    botR, botR,
+                                )
+                                path.addRoundRect(rect, radii, Path.Direction.CW)
+                            }
+                            canvas.save()
+                            canvas.clipPath(path)
+                            canvas.drawBitmap(colBmp, 0f, 0f, null)
+                            canvas.restore()
+                        }
+                        outBmp
+                    } else {
+                        colBmp
+                    }
+                    val sig = computeColumnSignature(bmpToEncode)
+                    if (phoneNavActive && sig == lastPhoneFrameSignature) {
+                        null
+                    } else {
+                        val stream = ByteArrayOutputStream(128 * 1024)
+                        val pngOk = bmpToEncode.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                        val bytes = if (pngOk && stream.size() <= MAX_PHONE_BINDER_BYTES) {
+                            stream.toByteArray()
+                        } else {
+                            stream.reset()
+                            if (bmpToEncode.compress(Bitmap.CompressFormat.WEBP_LOSSY, 92, stream)) {
+                                stream.toByteArray()
+                            } else {
+                                null
+                            }
+                        }
+                        if (bytes != null && bytes.isNotEmpty()) {
+                            lastPhoneFrameSignature = sig
+                            phoneNavActive = true
+                            bytes
+                        } else {
+                            null
+                        }
+                    }
+                }
+            }
+            if (requireLock) {
+                synchronized(lock) { doEncode() }
+            } else {
+                doEncode()
+            }
+        } catch (t: Throwable) {
+            Log.w(TAG, "encodeAndDispatchPhoneColumn failed", t)
+            null
+        }
+        if (encoded != null) {
+            onPhoneNavColumnFrame?.invoke(encoded)
+        }
+    }
+
+    private fun computeColumnSignature(bitmap: Bitmap): Long {
+        val w = bitmap.width
+        val h = bitmap.height
+        val pixels = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
+        val prime = 1099511628211L
+        hash = (hash xor w.toLong()) * prime
+        hash = (hash xor h.toLong()) * prime
+        val stepX = 4
+        val stepY = 4
+        var y = 0
+        while (y < h) {
+            val rowOffset = y * w
+            var x = 0
+            while (x < w) {
+                val px = pixels[rowOffset + x]
+                val quantized = ((px ushr 19) and 0x1F) shl 10 or
+                    (((px ushr 11) and 0x1F) shl 5) or
+                    ((px ushr 3) and 0x1F)
+                hash = (hash xor quantized.toLong()) * prime
+                x += stepX
+            }
+            y += stepY
+        }
+        return hash
+    }
+
+    private fun emitYahooPhoneNavColumnIfEnabled(
+        frame: Bitmap,
+        barBounds: NormalizedRect?,
+        scanPixels: IntArray? = null,
+        scanW: Int = 0,
+        scanH: Int = 0,
+        window: Window? = null,
+        viewSrcRect: Rect? = null,
+    ) {
+        if (!phoneSubDisplayEnabled || onPhoneNavColumnFrame == null) return
+        phoneColumnRightAligned = true
+        if (barBounds != null) {
+            cachedYahooTopCropRatio = barBounds.bottom
+        }
+        val topRatio = cachedYahooTopCropRatio ?: 0f
+        if (frame.width > frame.height && scanPixels != null) {
+            val detectedLeft = PhoneNavSubDisplayPolicy.detectYahooRightColumnLeftRatio(
+                pixels = scanPixels,
+                width = scanW,
+                height = scanH,
+                topRatio = topRatio,
+            )
+            if (PhoneNavSubDisplayPolicy.shouldUpdateYahooRightColumnLeftRatio(cachedYahooRightLeftRatio, detectedLeft)) {
+                cachedYahooRightLeftRatio = detectedLeft
+            }
+        }
+        val leftRatio = if (frame.width <= frame.height) {
+            0f
+        } else {
+            cachedYahooRightLeftRatio ?: PhoneNavSubDisplayPolicy.DEFAULT_YAHOO_RIGHT_COLUMN_LEFT_RATIO
+        }
+
+        val handler = synchronized(lock) { copyHandler }
+        if (window != null &&
+            viewSrcRect != null &&
+            handler != null &&
+            running &&
+            viewSrcRect.width() > frame.width &&
+            viewSrcRect.width() >= 4 &&
+            viewSrcRect.height() >= 4
+        ) {
+            val crop = PhoneNavSubDisplayPolicy.computeYahooRightColumnCropRect(
+                totalWidth = viewSrcRect.width(),
+                totalHeight = viewSrcRect.height(),
+                leftRatio = leftRatio,
+                topRatio = topRatio,
+            ) ?: return
+            val nativeW = crop.right - crop.left
+            val nativeH = crop.bottom - crop.top
+            if (nativeW < 4 || nativeH < 4) return
+            if (!phoneCopyInFlight.compareAndSet(false, true)) return
+            val colSrcRect = Rect(
+                viewSrcRect.left + crop.left,
+                viewSrcRect.top + crop.top,
+                viewSrcRect.left + crop.right,
+                viewSrcRect.top + crop.bottom,
+            )
+            val colBmp = obtainReusablePhoneColBitmap(nativeW, nativeH)
+            runCatching {
+                PixelCopy.request(
+                    window,
+                    colSrcRect,
+                    colBmp,
+                    { res ->
+                        try {
+                            if (res == PixelCopy.SUCCESS) {
+                                encodeAndDispatchPhoneColumn(colBmp, requireLock = true)
+                            }
+                        } finally {
+                            phoneCopyInFlight.set(false)
+                        }
+                    },
+                    handler,
+                )
+            }.onFailure { e ->
+                Log.w(TAG, "yahoo native column PixelCopy failed", e)
+                phoneCopyInFlight.set(false)
+            }
+            return
+        }
+
+        val crop = PhoneNavSubDisplayPolicy.computeYahooRightColumnCropRect(
+            totalWidth = frame.width,
+            totalHeight = frame.height,
+            leftRatio = leftRatio,
+            topRatio = topRatio,
+        ) ?: return
+        val cropW = crop.right - crop.left
+        val cropH = crop.bottom - crop.top
+        if (cropW < 4 || cropH < 4) return
+
+        val cropped = runCatching {
+            Bitmap.createBitmap(frame, crop.left, crop.top, cropW, cropH)
+        }.getOrNull() ?: return
+        try {
+            encodeAndDispatchPhoneColumn(cropped, requireLock = false)
+        } finally {
+            if (!cropped.isRecycled) cropped.recycle()
         }
     }
 
@@ -566,8 +1200,12 @@ class NavVisualScreenAnalyzer(
         scanW: Int,
         scanH: Int,
         pkg: String,
+        skipOcr: Boolean = false,
+        window: Window? = null,
+        viewSrcRect: Rect? = null,
+        preDetected: io.github.nitsuya.aa.display.nav.YahooTopBanner? = null,
     ) {
-        val yahoo = NavVisualBannerDetector.detectYahooTopBanner(scanPixels, scanW, scanH)
+        val yahoo = preDetected ?: NavVisualBannerDetector.detectYahooTopBanner(scanPixels, scanW, scanH)
         if (yahoo == null) {
             consecutiveMisses++
             if (consecutiveMisses >= 3) {
@@ -577,11 +1215,26 @@ class NavVisualScreenAnalyzer(
                 lastActivePkg = null
                 lastFingerprint = null
                 lastBannerPixelSignature = null
+                resetPhoneColumnCropCaches()
+                clearPhoneNavSubDisplayIfActive()
+            } else if (phoneNavActive) {
+                if (isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = lastActivePkg != null)) {
+                    emitYahooPhoneNavColumnIfEnabled(frame, barBounds = null, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+                } else {
+                    clearPhoneNavSubDisplayIfActive()
+                }
             }
             setVisualDiag("NO_BANNER", frame.width, frame.height)
             return
         }
-        consecutiveMisses = 0
+        if (skipOcr) {
+            if (isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = true)) {
+                emitYahooPhoneNavColumnIfEnabled(frame, yahoo.barBounds, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+            } else {
+                clearPhoneNavSubDisplayIfActive()
+            }
+            return
+        }
 
         var arrowCrop: Bitmap? = null
         var textCrop: Bitmap? = null
@@ -606,6 +1259,12 @@ class NavVisualScreenAnalyzer(
 
             val bannerSig = computeYahooBannerPixelSignature(aPixels, aw, ah, tPixels, tw, th)
             if (bannerSig == lastBannerPixelSignature && lastActivePkg == pkg) {
+                consecutiveMisses = 0
+                if (isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = true)) {
+                    emitYahooPhoneNavColumnIfEnabled(frame, yahoo.barBounds, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+                } else {
+                    clearPhoneNavSubDisplayIfActive()
+                }
                 return
             }
 
@@ -632,6 +1291,18 @@ class NavVisualScreenAnalyzer(
                 dropPrefixBeforeDistance = true,
             )
             if (cleanedTitle.isBlank()) {
+                consecutiveMisses++
+                if (consecutiveMisses >= 3) {
+                    lastActivePkg?.let { prevPkg ->
+                        NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+                    }
+                    lastActivePkg = null
+                    lastFingerprint = null
+                    resetPhoneColumnCropCaches()
+                    clearPhoneNavSubDisplayIfActive()
+                } else if (!isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = lastActivePkg != null)) {
+                    clearPhoneNavSubDisplayIfActive()
+                }
                 lastBannerPixelSignature = null
                 setVisualDiag("OCR_EMPTY", frame.width, frame.height)
                 arrowIconBitmap?.recycle()
@@ -640,7 +1311,19 @@ class NavVisualScreenAnalyzer(
             if (NavNotificationParser.parseDistance(cleanedTitle) == null &&
                 NavNotificationParser.parseTurnFromText(rawOcr) == null
             ) {
-                lastBannerPixelSignature = bannerSig
+                consecutiveMisses++
+                if (consecutiveMisses >= 3) {
+                    lastActivePkg?.let { prevPkg ->
+                        NavNotificationBus.dispatchRemoved(prevPkg, "vis:$prevPkg")
+                    }
+                    lastActivePkg = null
+                    lastFingerprint = null
+                    resetPhoneColumnCropCaches()
+                    clearPhoneNavSubDisplayIfActive()
+                } else if (!isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = lastActivePkg != null)) {
+                    clearPhoneNavSubDisplayIfActive()
+                }
+                lastBannerPixelSignature = if (lastActivePkg == null) bannerSig else null
                 setVisualDiag("OCR_NO_NAV", frame.width, frame.height)
                 arrowIconBitmap?.recycle()
                 return
@@ -677,7 +1360,13 @@ class NavVisualScreenAnalyzer(
             val turnLabel = arrowAnalysis?.turnSpec?.debugLabel() ?: "-"
             val themeTag = if (yahoo.theme == io.github.nitsuya.aa.display.nav.YahooBannerTheme.HIGHWAY_GREEN) "G" else "B"
             setVisualDiag("OK[$themeTag]:$turnLabel ${cleanedTitle.take(16)}", frame.width, frame.height)
+            consecutiveMisses = 0
             lastBannerPixelSignature = bannerSig
+            if (isPhoneSubDisplayAllowed(hasVerifiedVisualGuidance = true)) {
+                emitYahooPhoneNavColumnIfEnabled(frame, yahoo.barBounds, scanPixels = scanPixels, scanW = scanW, scanH = scanH, window = window, viewSrcRect = viewSrcRect)
+            } else {
+                clearPhoneNavSubDisplayIfActive()
+            }
 
             val fingerprint = "$pkg|$cleanedTitle|$cleanedRoad|${arrowAnalysis?.dHashHex}|${arrowAnalysis?.turnSpec}"
             if (fingerprint == lastFingerprint) {

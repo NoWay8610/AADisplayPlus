@@ -26,6 +26,11 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
     companion object {
         const val TAG = "AADisplay_MainActivity"
 
+        fun formatDisplayVersion(versionName: String?): String {
+            val base = versionName.orEmpty()
+            if (base.isEmpty()) return ""
+            return if (BuildConfig.DEBUG && !base.endsWith("-debug")) "$base-debug" else base
+        }
     }
 
     private var initXposed = false
@@ -96,12 +101,6 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
     override fun onResume() {
         super.onResume()
         refreshSettingsSummary()
-    }
-
-    private fun formatDisplayVersion(versionName: String?): String {
-        val base = versionName.orEmpty()
-        if (base.isEmpty()) return ""
-        return if (BuildConfig.DEBUG && !base.endsWith("-debug")) "$base-debug" else base
     }
 
     private fun refreshSettingsSummary() {

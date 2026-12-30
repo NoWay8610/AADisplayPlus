@@ -9,11 +9,13 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import io.github.nitsuya.aa.display.BuildConfig
+import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.nav.NavCapturedSample
 import io.github.nitsuya.aa.display.nav.NavExcludedPackages
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
@@ -22,6 +24,8 @@ import io.github.nitsuya.aa.display.nav.NavUiNodeExtractor
 import io.github.nitsuya.aa.display.nav.NavVisualBannerDetector
 import io.github.nitsuya.aa.display.nav.UiClickableNode
 import io.github.nitsuya.aa.display.nav.UiTextNode
+import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.UiPanelNode
 import java.lang.ref.WeakReference
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
@@ -29,12 +33,28 @@ import java.util.concurrent.ConcurrentHashMap
 class NavAccessibilityService : AccessibilityService() {
 
     companion object {
+        private const val TAG = "AADisplay_NavAcc"
         private const val THROTTLE_MS = 400L
+        private const val IME_CHECK_THROTTLE_MS = 250L
         private const val POLL_INTERVAL_MS = 1_000L
         private const val MAX_NODES = 150
         private const val MAX_DEPTH = 16
         private const val MAX_INTERACTIVE_DEPTH = 40
         private const val MAX_INTERACTIVE_VISITED = 2000
+        private const val MAX_PANEL_DEPTH = 20
+        private const val MAX_PANEL_VISITED = 400
+        private const val PKG_MOVILINK = "jp.co.toyotaconnected.tlbsapp"
+        private const val MOVILINK_ETA_FALLBACK_ID = "jp.co.toyotaconnected.tlbsapp:id/nav_hmi_expandable_eta"
+        private val MOVILINK_PANEL_VIEW_IDS = arrayOf(
+            "jp.co.toyotaconnected.tlbsapp:id/forward_route_info_frame",
+            "jp.co.toyotaconnected.tlbsapp:id/nav_hmi_lane_list_info_1st",
+            "jp.co.toyotaconnected.tlbsapp:id/nav_hmi_lane_list_info_2nd",
+            "jp.co.toyotaconnected.tlbsapp:id/nav_hmi_lane_list_info_3rd",
+            "jp.co.toyotaconnected.tlbsapp:id/turn_list",
+            "jp.co.toyotaconnected.tlbsapp:id/zoom_in_guidance_frame",
+            "jp.co.toyotaconnected.tlbsapp:id/eta_frame",
+            "jp.co.toyotaconnected.tlbsapp:id/demo_speed_select_card",
+        )
 
         @Volatile
         private var instanceRef: WeakReference<NavAccessibilityService>? = null
@@ -42,6 +62,28 @@ class NavAccessibilityService : AccessibilityService() {
         fun captureInteractiveNodes(displayId: Int): Pair<String?, List<UiClickableNode>> {
             val service = instanceRef?.get() ?: return null to emptyList()
             return service.collectInteractiveNodesForDisplay(displayId)
+        }
+
+        fun captureLeftColumnPanelNodes(displayId: Int): Pair<Rect, List<UiPanelNode>>? {
+            val service = instanceRef?.get() ?: return null
+            return service.collectLeftColumnPanelNodesForDisplay(displayId)
+        }
+
+        fun isImeVisible(displayId: Int): Boolean {
+            val service = instanceRef?.get() ?: return false
+            val allDisplays = runCatching { service.windowsOnAllDisplays }.getOrNull() ?: return false
+            for (i in 0 until allDisplays.size()) {
+                val windows = allDisplays.valueAt(i) ?: continue
+                if (windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        fun hasEditableInput(displayId: Int, requireFocused: Boolean = false): Boolean {
+            val service = instanceRef?.get() ?: return false
+            return service.hasEditableInputForDisplay(displayId, requireFocused)
         }
 
         fun componentName(context: Context): ComponentName {
@@ -69,6 +111,9 @@ class NavAccessibilityService : AccessibilityService() {
     private var lastDispatchedPkg: String? = null
     private var lastFingerprint: String? = null
     private var lastEmptyDiagPkg: String? = null
+    private var lastDefaultDisplayImeVisible: Boolean = false
+    private var lastDefaultDisplayImeTopPx: Int = 0
+    private var lastImeCheckElapsedMs: Long = 0L
     private val versionCache = ConcurrentHashMap<String, Pair<Long?, String?>>()
     private val ignoredPackages = setOf(
         BuildConfig.APPLICATION_ID,
@@ -79,10 +124,63 @@ class NavAccessibilityService : AccessibilityService() {
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (!pollRunning) return
+            syncDefaultDisplayImeOverlay(null)
             if (NavNotificationBus.isActive()) {
                 scanDisplay(null)
             }
             mainHandler.postDelayed(this, POLL_INTERVAL_MS)
+        }
+    }
+
+    private fun syncDefaultDisplayImeOverlay(event: AccessibilityEvent?) {
+        val vdId = NavNotificationBus.targetDisplayId
+        val eventType = event?.eventType
+        val isUrgentEvent = event == null ||
+            eventType == AccessibilityEvent.TYPE_VIEW_FOCUSED ||
+            eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED ||
+            eventType == AccessibilityEvent.TYPE_WINDOWS_CHANGED
+        val now = SystemClock.elapsedRealtime()
+        if (!isUrgentEvent && (now - lastImeCheckElapsedMs) < IME_CHECK_THROTTLE_MS) {
+            return
+        }
+        lastImeCheckElapsedMs = now
+
+        var imeOnDefault = false
+        var imeTopPx = 0
+        var focusedEditable = false
+        val visible = if (vdId == Display.INVALID_DISPLAY) {
+            false
+        } else {
+            val prefs = getSharedPreferences(AADisplayConfig.ConfigName, Context.MODE_PRIVATE)
+            if (AADisplayConfig.DisplayImePolicy.get(prefs) != 1) {
+                false
+            } else {
+                val allDisplays = runCatching { windowsOnAllDisplays }.getOrNull()
+                val imeWindow = allDisplays?.get(Display.DEFAULT_DISPLAY)
+                    ?.firstOrNull { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                if (imeWindow != null) {
+                    imeOnDefault = true
+                    val rect = Rect()
+                    imeWindow.getBoundsInScreen(rect)
+                    if (rect.top > 0) {
+                        imeTopPx = rect.top
+                    }
+                } else {
+                    focusedEditable = hasEditableInputForDisplay(vdId, requireFocused = true)
+                }
+                imeOnDefault || focusedEditable
+            }
+        }
+        val shouldNotify = visible != lastDefaultDisplayImeVisible ||
+            (visible && imeTopPx > 0 && imeTopPx != lastDefaultDisplayImeTopPx)
+        if (shouldNotify) {
+            lastDefaultDisplayImeVisible = visible
+            lastDefaultDisplayImeTopPx = if (visible) imeTopPx else 0
+            Log.i(
+                TAG,
+                "syncDefaultDisplayImeOverlay: visible=$visible imeOnDefault=$imeOnDefault imeTopPx=$imeTopPx focusedEditable=$focusedEditable vdId=$vdId",
+            )
+            runCatching { CoreApi.setPhoneImeActive(visible, imeTopPx) }
         }
     }
 
@@ -95,6 +193,11 @@ class NavAccessibilityService : AccessibilityService() {
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
+        if (lastDefaultDisplayImeVisible) {
+            lastDefaultDisplayImeVisible = false
+            lastDefaultDisplayImeTopPx = 0
+            runCatching { CoreApi.setPhoneImeActive(false, 0) }
+        }
         stopPoll()
         instanceRef = null
         NavNotificationBus.accessibilityServiceConnected = false
@@ -103,6 +206,11 @@ class NavAccessibilityService : AccessibilityService() {
     }
 
     override fun onDestroy() {
+        if (lastDefaultDisplayImeVisible) {
+            lastDefaultDisplayImeVisible = false
+            lastDefaultDisplayImeTopPx = 0
+            runCatching { CoreApi.setPhoneImeActive(false, 0) }
+        }
         stopPoll()
         instanceRef = null
         NavNotificationBus.accessibilityServiceConnected = false
@@ -111,6 +219,7 @@ class NavAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        syncDefaultDisplayImeOverlay(event)
         if (!NavNotificationBus.isActive()) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastScanElapsedMs < THROTTLE_MS) return
@@ -394,6 +503,137 @@ class NavAccessibilityService : AccessibilityService() {
             }
         }
         return pkg to result
+    }
+
+    private fun collectLeftColumnPanelNodesForDisplay(displayId: Int): Pair<Rect, List<UiPanelNode>>? {
+        if (displayId == Display.INVALID_DISPLAY) return null
+        val allDisplays = runCatching { windowsOnAllDisplays }.getOrNull() ?: return null
+        val windowRoots = allDisplays.get(displayId)
+            ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
+            ?.mapNotNull { it.root }
+            ?: return null
+        val targetRoot = windowRoots.firstOrNull { root ->
+            val p = root.packageName?.toString()
+            !p.isNullOrBlank() && p !in ignoredPackages
+        } ?: return null
+
+        val rootBounds = Rect()
+        targetRoot.getBoundsInScreen(rootBounds)
+        if (rootBounds.width() <= 0 || rootBounds.height() <= 0) return null
+
+        val pkg = targetRoot.packageName?.toString()
+        if (pkg == PKG_MOVILINK) {
+            val result = ArrayList<UiPanelNode>(MOVILINK_PANEL_VIEW_IDS.size)
+            val rect = Rect()
+            var hasVisibleEtaFrame = false
+            fun queryAndAppend(viewId: String): Boolean {
+                val found = runCatching { targetRoot.findAccessibilityNodeInfosByViewId(viewId) }
+                    .getOrNull()
+                    .orEmpty()
+                var added = false
+                for (node in found) {
+                    if (!node.isVisibleToUser) continue
+                    node.getBoundsInScreen(rect)
+                    if (rect.width() > 0 && rect.height() > 0) {
+                        result.add(
+                            UiPanelNode(
+                                viewId = viewId,
+                                className = node.className?.toString(),
+                                text = node.text?.toString() ?: node.contentDescription?.toString(),
+                                left = rect.left,
+                                top = rect.top,
+                                right = rect.right,
+                                bottom = rect.bottom,
+                                depth = 1,
+                            ),
+                        )
+                        added = true
+                    }
+                }
+                return added
+            }
+            for (viewId in MOVILINK_PANEL_VIEW_IDS) {
+                val added = queryAndAppend(viewId)
+                if (added && viewId == "jp.co.toyotaconnected.tlbsapp:id/eta_frame") {
+                    hasVisibleEtaFrame = true
+                }
+            }
+            if (!hasVisibleEtaFrame) {
+                queryAndAppend(MOVILINK_ETA_FALLBACK_ID)
+            }
+            return rootBounds to result
+        }
+
+        val result = ArrayList<UiPanelNode>(128)
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.add(targetRoot to 0)
+        val rect = Rect()
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_PANEL_VISITED) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (node.isVisibleToUser) {
+                node.getBoundsInScreen(rect)
+                if (rect.width() > 0 && rect.height() > 0) {
+                    result.add(
+                        UiPanelNode(
+                            viewId = node.viewIdResourceName,
+                            className = node.className?.toString(),
+                            text = node.text?.toString() ?: node.contentDescription?.toString(),
+                            left = rect.left,
+                            top = rect.top,
+                            right = rect.right,
+                            bottom = rect.bottom,
+                            depth = depth,
+                        ),
+                    )
+                }
+            }
+            if (depth < MAX_PANEL_DEPTH) {
+                val childCount = node.childCount
+                for (i in 0 until childCount) {
+                    val child = node.getChild(i) ?: continue
+                    queue.add(child to (depth + 1))
+                }
+            }
+        }
+        return rootBounds to result
+    }
+
+    private fun hasEditableInputForDisplay(displayId: Int, requireFocused: Boolean): Boolean {
+        if (displayId == Display.INVALID_DISPLAY) return false
+        val allDisplays = runCatching { windowsOnAllDisplays }.getOrNull() ?: return false
+        val windowRoots = allDisplays.get(displayId)
+            ?.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION && it.root != null }
+            ?.mapNotNull { it.root }
+            ?: return false
+        val targetRoot = windowRoots.firstOrNull { root ->
+            val p = root.packageName?.toString()
+            !p.isNullOrBlank() && p !in ignoredPackages
+        } ?: return false
+
+        val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+        queue.add(targetRoot to 0)
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_INTERACTIVE_VISITED) {
+            val (node, depth) = queue.removeFirst()
+            visited++
+            if (node.isVisibleToUser) {
+                val isEditable = node.isEditable ||
+                    node.className?.toString()?.contains("EditText", ignoreCase = true) == true
+                if (isEditable && (!requireFocused || node.isFocused)) {
+                    return true
+                }
+            }
+            if (depth < MAX_INTERACTIVE_DEPTH) {
+                val childCount = node.childCount
+                for (i in 0 until childCount) {
+                    val child = node.getChild(i) ?: continue
+                    queue.add(child to (depth + 1))
+                }
+            }
+        }
+        return false
     }
 
     private fun resolvePackageVersion(packageName: String): Pair<Long?, String?> {

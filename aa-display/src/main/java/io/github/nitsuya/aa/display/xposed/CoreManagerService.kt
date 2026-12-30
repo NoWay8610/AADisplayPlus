@@ -599,4 +599,25 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
             adapter?.moveSecondTaskToFront()
         }
     }
+
+    override fun updatePhoneNavSubDisplay(imageBytes: ByteArray?, fitMode: String?) {
+        mDisplayWindow?.updatePhoneNavSubDisplay(imageBytes, fitMode)
+    }
+
+    override fun clearPhoneNavSubDisplay() {
+        mDisplayWindow?.clearPhoneNavSubDisplay()
+    }
+
+    override fun setPhoneImeActive(active: Boolean, imeTopPx: Int) {
+        if (!BridgeService.isAuthorizedCaller()) {
+            log(TAG, "setPhoneImeActive($active, $imeTopPx): rejected unauthorized caller")
+            return
+        }
+        val window = mDisplayWindow
+        if (window == null) {
+            log(TAG, "setPhoneImeActive($active, $imeTopPx): mDisplayWindow is null")
+            return
+        }
+        window.setPhoneImeActive(active, imeTopPx)
+    }
 }

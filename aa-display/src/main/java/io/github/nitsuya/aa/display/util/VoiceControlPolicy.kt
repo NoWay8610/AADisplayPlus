@@ -28,6 +28,19 @@ enum class VoiceInAppFailureAction(val configValue: String) {
     }
 }
 
+enum class VoiceAssistCancelAction(val configValue: String) {
+    CANCEL_ONLY("cancel_only"),
+    RETURN_TO_CURRENT_LOCATION("return_to_current_location"),
+    ;
+
+    companion object {
+        fun fromConfigValue(value: String?): VoiceAssistCancelAction? {
+            val normalized = value?.trim()?.lowercase()
+            return values().firstOrNull { it.configValue == normalized }
+        }
+    }
+}
+
 enum class BlackoutMode {
     DISABLED,
     FORCE_BLACK_OVERLAY,
@@ -59,6 +72,10 @@ object VoiceControlPolicy {
         return VoiceInAppFailureAction.fromConfigValue(configValue) ?: VoiceInAppFailureAction.TOAST
     }
 
+    fun resolveCancelAction(configValue: String?): VoiceAssistCancelAction {
+        return VoiceAssistCancelAction.fromConfigValue(configValue) ?: VoiceAssistCancelAction.CANCEL_ONLY
+    }
+
     fun resolveBlackoutMode(
         screenOffReplaceLockScreen: Boolean,
         blackOverlayFallback: Boolean,
@@ -79,5 +96,16 @@ object VoiceControlPolicy {
 
     fun clampAutoBlackoutDelayMs(delaySec: Int): Long {
         return delaySec.coerceIn(MIN_AUTO_BLACKOUT_DELAY_SEC, MAX_AUTO_BLACKOUT_DELAY_SEC) * 1_000L
+    }
+
+    fun shouldAllowCancelForSource(
+        source: String,
+        singlePressCancelEnabled: Boolean,
+    ): Boolean {
+        return when (source) {
+            "blackout_double_tap", "steering_long_click" -> true
+            "aa_dock_assistant", "steering_click" -> singlePressCancelEnabled
+            else -> false
+        }
     }
 }

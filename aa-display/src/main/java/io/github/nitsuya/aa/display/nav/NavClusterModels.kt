@@ -257,6 +257,17 @@ object NavClusterCommandPolicy {
         return guidance.turnClusterLabel().ifBlank { "案内中" }
     }
 
+    fun shouldRelayNotificationToCluster(
+        captureSource: String,
+        hasProfile: Boolean,
+        isOngoing: Boolean,
+        distanceMeters: Int,
+    ): Boolean {
+        if (captureSource != NavCaptureSource.NOTIFICATION) return true
+        if (!isOngoing) return false
+        return hasProfile || distanceMeters >= 0
+    }
+
     /**
      * Maps internal turn type/side to Android Auto v2 `com.google.android.gms.car.navigation.Maneuver.Type`
      * integer codes verified against Gearhead 18.1 (`Lizs.h` / `Lxja.U`).
