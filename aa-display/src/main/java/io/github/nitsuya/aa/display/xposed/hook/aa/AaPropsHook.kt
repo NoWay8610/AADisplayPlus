@@ -29,12 +29,41 @@ object AaPropsHook: AaHook() {
     private lateinit var keyField: Field
 //    private lateinit var defValueField: Field
 
+    private const val CACHE_KEY_CLASS = "props.class"
+    private const val CACHE_KEY_METHOD = "props.method"
+
     override fun isSupportProcess(processName: String): Boolean {
         //return processMain == processName || processProjection == processName || processCar == processName
         return true
     }
 
-    override fun loadDexClass(bridge: DexKitBridge, ctx: XposedRuntimeContext) {
+    override fun needsDexKit(config: SharedPreferences): Boolean {
+        val gearheadProps = AADisplayConfig.ComGoogleAndroidProjectionGearheadProps.get(config)
+        val gmsCarProps = AADisplayConfig.ComGoogleAndroidGmsCarProps.get(config)
+        return gearheadProps?.isNotEmpty() == true || gmsCarProps?.isNotEmpty() == true
+    }
+
+    override fun tryLoadFromCache(
+        cache: Map<String, String>,
+        config: SharedPreferences,
+        ctx: XposedRuntimeContext,
+    ): Boolean {
+        val className = cache[CACHE_KEY_CLASS] ?: return false
+        val methodName = cache[CACHE_KEY_METHOD] ?: return false
+        return runCatching {
+            val clazz = ctx.loadClass(className)
+            groupField = clazz.field("a")
+            keyField = clazz.field("b")
+            method = ctx.findMethod(clazz) { name == methodName }
+            true
+        }.getOrDefault(false)
+    }
+
+    override fun loadDexClass(
+        bridge: DexKitBridge,
+        ctx: XposedRuntimeContext,
+        cacheOut: MutableMap<String, String>,
+    ) {
         val methodMatcher = MethodMatcher().usingStrings {
             add(
                 "Must call PhenotypeContext.setContext() first",
@@ -82,6 +111,8 @@ object AaPropsHook: AaHook() {
             name == methodData.methodName
 //            && parameterCount == 1
         }
+        cacheOut[CACHE_KEY_CLASS] = methodData.className
+        cacheOut[CACHE_KEY_METHOD] = methodData.methodName
     }
 
     override fun hook(config: SharedPreferences, ctx: XposedRuntimeContext) {

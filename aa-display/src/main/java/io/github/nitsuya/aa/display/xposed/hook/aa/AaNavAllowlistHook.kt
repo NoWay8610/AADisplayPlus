@@ -21,9 +21,52 @@ object AaNavAllowlistHook : AaHook() {
     @Volatile private var loggedApplied = false
     @Volatile private var loggedOemExcluded = false
 
+    private const val CACHE_KEY_CLASS = "navAllowlist.class"
+
     override fun isSupportProcess(processName: String): Boolean = true
 
-    override fun loadDexClass(bridge: DexKitBridge, ctx: XposedRuntimeContext) {
+    override fun needsDexKit(config: SharedPreferences): Boolean {
+        return AADisplayConfig.ExperimentalAllowlistNavPackage.get(config)
+    }
+
+    private fun resolveGetterMethods(clazz: Class<*>): List<Method> {
+        val candidates = clazz.declaredMethods
+            .filter { m ->
+                !m.isSynthetic &&
+                    !m.isBridge &&
+                    !Modifier.isStatic(m.modifiers) &&
+                    m.parameterCount == 0 &&
+                    m.returnType == String::class.java
+            }
+            .sortedBy { it.name }
+        candidates.forEach { it.isAccessible = true }
+        return candidates
+    }
+
+    override fun tryLoadFromCache(
+        cache: Map<String, String>,
+        config: SharedPreferences,
+        ctx: XposedRuntimeContext,
+    ): Boolean {
+        val className = cache[CACHE_KEY_CLASS] ?: return false
+        return runCatching {
+            val clazz = ctx.loadClass(className)
+            val candidates = resolveGetterMethods(clazz)
+            if (candidates.isEmpty()) return@runCatching false
+            getterMethods = candidates
+            log(
+                tagName,
+                "AaNavAllowlistHook: cached class=$className, methods=${candidates.joinToString { it.name }} in process=${ctx.processName}"
+            )
+            true
+        }.getOrDefault(false)
+    }
+
+    override fun loadDexClass(
+        bridge: DexKitBridge,
+        ctx: XposedRuntimeContext,
+        cacheOut: MutableMap<String, String>,
+    ) {
         runCatching {
             val classes = bridge.findClass {
                 matcher {
@@ -37,17 +80,11 @@ object AaNavAllowlistHook : AaHook() {
                 log(tagName, "AaNavAllowlistHook: allowlist class count=${classes.size}, skip")
             } else {
                 val clazz = ctx.loadClass(classes[0].name)
-                val candidates = clazz.declaredMethods
-                    .filter { m ->
-                        !m.isSynthetic &&
-                            !m.isBridge &&
-                            !Modifier.isStatic(m.modifiers) &&
-                            m.parameterCount == 0 &&
-                            m.returnType == String::class.java
-                    }
-                    .sortedBy { it.name }
-                candidates.forEach { it.isAccessible = true }
+                val candidates = resolveGetterMethods(clazz)
                 getterMethods = candidates
+                if (candidates.isNotEmpty()) {
+                    cacheOut[CACHE_KEY_CLASS] = classes[0].name
+                }
                 log(
                     tagName,
                     "AaNavAllowlistHook: resolved class=${classes[0].name}, methods=${candidates.joinToString { it.name }} in process=${ctx.processName}"

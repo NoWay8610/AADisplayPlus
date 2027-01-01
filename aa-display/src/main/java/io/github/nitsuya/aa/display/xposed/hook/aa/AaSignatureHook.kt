@@ -17,11 +17,37 @@ object AaSignatureHook: AaHook() {
 
     private lateinit var method: Method
 
+    private const val CACHE_KEY_CLASS = "sig.class"
+    private const val CACHE_KEY_METHOD = "sig.method"
+
     override fun isSupportProcess(processName: String): Boolean {
         return processCar == processName
     }
 
-    override fun loadDexClass(bridge: DexKitBridge, ctx: XposedRuntimeContext) {
+    override fun needsDexKit(config: SharedPreferences): Boolean = true
+
+    override fun tryLoadFromCache(
+        cache: Map<String, String>,
+        config: SharedPreferences,
+        ctx: XposedRuntimeContext,
+    ): Boolean {
+        val className = cache[CACHE_KEY_CLASS] ?: return false
+        val methodName = cache[CACHE_KEY_METHOD] ?: return false
+        return runCatching {
+            method = ctx.findMethod(className) {
+                name == methodName
+                    && parameterCount == 1
+                    && parameterTypes[0] == String::class.java
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    override fun loadDexClass(
+        bridge: DexKitBridge,
+        ctx: XposedRuntimeContext,
+        cacheOut: MutableMap<String, String>,
+    ) {
         val methodMatcher = MethodMatcher().apply{
             modifiers = Modifier.PUBLIC or Modifier.FINAL
             returnType = "boolean"
@@ -55,6 +81,8 @@ object AaSignatureHook: AaHook() {
             && parameterCount == 1
             && parameterTypes[0] == String::class.java
         }
+        cacheOut[CACHE_KEY_CLASS] = methodData.className
+        cacheOut[CACHE_KEY_METHOD] = methodData.methodName
     }
     override fun hook(config: SharedPreferences, ctx: XposedRuntimeContext) {
         ctx.hookAfter(method) { param ->

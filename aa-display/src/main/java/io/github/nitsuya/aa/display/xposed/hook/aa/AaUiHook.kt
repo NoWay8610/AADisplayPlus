@@ -194,39 +194,26 @@ object AaUiHook: AaHook() {
     private var resIdLauncherAndDashboardIconContainerId: Int = 0
     private var resIdLauncherAndDashboardIconId: Int = 0
 
+    private const val CACHE_KEY_LAYOUT_INFO_CLASS = "ui.layoutInfo.class"
+    private const val CACHE_KEY_PROJECTION_CLASS = "ui.autoOpen.projectionClass"
+    private const val CACHE_KEY_PREFERRED_START_METHOD = "ui.autoOpen.preferredStartMethod"
+
+    @Volatile
+    private var resourcesInitialized = false
+
+    private var lastAutoOpenProjectionClass: String? = null
+    private var lastAutoOpenPreferredStartMethod: String? = null
+
     override fun isSupportProcess(processName: String): Boolean {
         return processProjection == processName
     }
 
-    override fun loadDexClass(bridge: DexKitBridge, ctx: XposedRuntimeContext) {
+    override fun needsDexKit(config: SharedPreferences): Boolean = true
+
+    private fun initResources(ctx: XposedRuntimeContext) {
         runtimeCtx = ctx
         targetContext = ctx.appContext ?: throw IllegalStateException("AaUiHook requires target app context")
-        val classes = bridge.findClass {
-            matcher {
-                usingStrings {
-                    add(
-                        "LayoutInfo{layoutResourceId=",
-                        StringMatchType.StartsWith,
-                        false
-                    )
-                }
-            }
-        }
-        if (classes.isEmpty() || classes.size > 1) {
-            // dexkit 字符串特征命中异常：只记录，不抛——抛出会中断 AndroidAuoHook 的
-            // hooks.forEach{loadDexClass}，连带 hook() 全不执行（竖排栏/自动打开全失效）。
-            log(tagName, "AaUiHook: not found LayoutInfo class：${classes.size}")
-            return
-        }
-        // 构造器签名解析失败也只记录不抛，理由同上；后续 hookLayout 会因 ctor==null 自动跳过。
-        layoutInfoConstructor = runCatching {
-            resolveLayoutInfoConstructor(ctx, classes[0].name)
-        }.onFailure { e ->
-            log(tagName, "AaUiHook: resolveLayoutInfoConstructor failed for ${classes[0].name}", e)
-        }.getOrNull()
-
-        autoOpenLauncher = resolveAutoOpenLauncher(bridge, ctx)
-
+        if (resourcesInitialized) return
         resLayoutFacetBarIds.clear()
         for (fbn in arrayOf("gh_coolwalk_vertical_facet_bar", "gh_coolwalk_facet_bar", "gh_coolwalk_facet_bar_rhd")) {
             val fbid = targetContext.resources.getIdentifier(fbn, "layout", targetContext.packageName)
@@ -264,13 +251,89 @@ object AaUiHook: AaHook() {
         assert(resLayoutLeftResourceId != 0 || resLayoutLeftCieloResourceId != 0) { "vertical rail (lhd) resource not fund" }
         assert(resLayoutRightResourceId != 0 || resLayoutRightCieloResourceId != 0) { "vertical rail (rhd) resource not fund" }
         log(tagName, "AaUiHook: rail res legacy(l=$resLayoutLeftResourceId,r=$resLayoutRightResourceId) cielo(l=$resLayoutLeftCieloResourceId,r=$resLayoutRightCieloResourceId)")
+        resourcesInitialized = true
+    }
 
+    override fun tryLoadFromCache(
+        cache: Map<String, String>,
+        config: SharedPreferences,
+        ctx: XposedRuntimeContext,
+    ): Boolean {
+        initResources(ctx)
+        val layoutInfoClass = cache[CACHE_KEY_LAYOUT_INFO_CLASS] ?: return false
+        val ctor = runCatching { resolveLayoutInfoConstructor(ctx, layoutInfoClass) }.getOrNull() ?: return false
+        layoutInfoConstructor = ctor
+        if (AADisplayConfig.AutoOpen.get(config)) {
+            val fromService = runCatching {
+                val serviceClass = ctx.loadClass("com.google.android.projection.gearhead.service.CarSystemUiControllerService")
+                val selection = AutoOpenMethodResolver.select(serviceClass.declaredMethods.asIterable())
+                selection.method?.let { AutoOpenLauncher.StaticMethod(it) }
+            }.getOrNull()
+            if (fromService != null) {
+                autoOpenLauncher = fromService
+            } else {
+                val projClass = cache[CACHE_KEY_PROJECTION_CLASS] ?: return false
+                val preferredStart = cache[CACHE_KEY_PREFERRED_START_METHOD]
+                val projectionLauncher = runCatching {
+                    val clazz = ctx.loadClass(projClass)
+                    val selection = AutoOpenMethodResolver.selectProjectionContext(
+                        projectionContextClass = clazz,
+                        preferredStartMethodName = preferredStart,
+                    )
+                    if (selection.singletonGetter != null && selection.startMethod != null) {
+                        AutoOpenLauncher.ProjectionContextMethod(projClass, selection.singletonGetter, selection.startMethod)
+                    } else {
+                        null
+                    }
+                }.getOrNull() ?: return false
+                autoOpenLauncher = projectionLauncher
+            }
+        }
+        return true
+    }
 
+    override fun loadDexClass(
+        bridge: DexKitBridge,
+        ctx: XposedRuntimeContext,
+        cacheOut: MutableMap<String, String>,
+    ) {
+        initResources(ctx)
+        val classes = bridge.findClass {
+            matcher {
+                usingStrings {
+                    add(
+                        "LayoutInfo{layoutResourceId=",
+                        StringMatchType.StartsWith,
+                        false
+                    )
+                }
+            }
+        }
+        if (classes.isEmpty() || classes.size > 1) {
+            // dexkit 字符串特征命中异常：只记录，不抛——抛出会中断 AndroidAuoHook 的
+            // hooks.forEach{loadDexClass}，连带 hook() 全不执行（竖排栏/自动打开全失效）。
+            log(tagName, "AaUiHook: not found LayoutInfo class：${classes.size}")
+            return
+        }
+        // 构造器签名解析失败也只记录不抛，理由同上；后续 hookLayout 会因 ctor==null 自动跳过。
+        layoutInfoConstructor = runCatching {
+            resolveLayoutInfoConstructor(ctx, classes[0].name)
+        }.onFailure { e ->
+            log(tagName, "AaUiHook: resolveLayoutInfoConstructor failed for ${classes[0].name}", e)
+        }.getOrNull()
+        if (layoutInfoConstructor != null) {
+            cacheOut[CACHE_KEY_LAYOUT_INFO_CLASS] = classes[0].name
+        }
+
+        lastAutoOpenProjectionClass = null
+        lastAutoOpenPreferredStartMethod = null
+        autoOpenLauncher = resolveAutoOpenLauncher(bridge, ctx)
+        lastAutoOpenProjectionClass?.let { cacheOut[CACHE_KEY_PROJECTION_CLASS] = it }
+        lastAutoOpenPreferredStartMethod?.let { cacheOut[CACHE_KEY_PREFERRED_START_METHOD] = it }
     }
 
     override fun hook(config: SharedPreferences, ctx: XposedRuntimeContext) {
-        runtimeCtx = ctx
-        targetContext = ctx.appContext ?: targetContext
+        initResources(ctx)
         log(tagName,  "AaUiHook: ~~~~~~~~~~~~~~~~~~~~~~~~~~~")
         registerSplitUiReceiver(targetContext)
         hookBaseClick()
@@ -1003,6 +1066,8 @@ object AaUiHook: AaHook() {
                 preferredStartMethodName = preferredStartName,
             )
             if (selection.singletonGetter != null && selection.startMethod != null) {
+                lastAutoOpenProjectionClass = projectionClassData.name
+                lastAutoOpenPreferredStartMethod = preferredStartName
                 log(
                     tagName,
                     "AaUiHook: resolved autoOpen ProjectionContext=${projectionClassData.name} " +

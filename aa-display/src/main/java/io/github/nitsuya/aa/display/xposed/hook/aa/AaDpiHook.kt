@@ -21,12 +21,33 @@ object AaDpiHook: AaHook() {
 
     // DisplayParams 的 densityDpi 始终是第 9 个参数（index 8），跨 16.1/16.7 不变。
     private const val DISPLAY_PARAMS_DPI_ARG = 8
+    private const val CACHE_KEY_DISPLAY_PARAMS_CLASS = "dpi.displayParams.class"
 
     override fun isSupportProcess(processName: String): Boolean {
         return processCar == processName
     }
 
-    override fun loadDexClass(bridge: DexKitBridge, ctx: XposedRuntimeContext) {
+    override fun needsDexKit(config: SharedPreferences): Boolean {
+        return AADisplayConfig.AndroidAutoDpi.get(config) >= 50
+    }
+
+    override fun tryLoadFromCache(
+        cache: Map<String, String>,
+        config: SharedPreferences,
+        ctx: XposedRuntimeContext,
+    ): Boolean {
+        val className = cache[CACHE_KEY_DISPLAY_PARAMS_CLASS] ?: return false
+        val dpCtor = runCatching { resolveDisplayParamsConstructor(ctx, className) }.getOrNull() ?: return false
+        displayParamsConstructor = dpCtor
+        carDisplayConstructor = runCatching { resolveCarDisplayConstructor(ctx) }.getOrNull()
+        return true
+    }
+
+    override fun loadDexClass(
+        bridge: DexKitBridge,
+        ctx: XposedRuntimeContext,
+        cacheOut: MutableMap<String, String>,
+    ) {
         val classes = bridge.findClass {
             matcher {
                 usingStrings {
@@ -49,6 +70,9 @@ object AaDpiHook: AaHook() {
         }.onFailure { e ->
             log(tagName, "AaDpiHook: resolveDisplayParamsConstructor failed for ${classes[0].name}", e)
         }.getOrNull()
+        if (displayParamsConstructor != null) {
+            cacheOut[CACHE_KEY_DISPLAY_PARAMS_CLASS] = classes[0].name
+        }
 
         carDisplayConstructor = runCatching {
             resolveCarDisplayConstructor(ctx)
