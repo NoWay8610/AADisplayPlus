@@ -737,27 +737,9 @@ class DisplayWindow(
     fun updatePhoneNavSubDisplay(imageBytes: ByteArray?, fitModeRaw: String?) {
         if (mIsDestroyed || imageBytes == null || imageBytes.isEmpty()) return
         val decodeOpts = BitmapFactory.Options().apply { inScaled = false }
-        val decoded = runCatching {
+        val displayBmp = runCatching {
             BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts)
         }.getOrNull() ?: return
-        val displayBmp = runCatching {
-            val w = decoded.width
-            val h = decoded.height
-            if (w >= 3 && h >= 3) {
-                val pixels = IntArray(w * h)
-                decoded.getPixels(pixels, 0, w, 0, 0, w, h)
-                val sharpened = PhoneNavSubDisplayPolicy.applyMildSharpen(pixels, w, h)
-                Bitmap.createBitmap(sharpened, w, h, Bitmap.Config.ARGB_8888)
-            } else {
-                decoded
-            }
-        }.getOrElse {
-            log(TAG, "applyMildSharpen failed; using unsharpened bitmap", it)
-            decoded
-        }
-        if (displayBmp !== decoded && !decoded.isRecycled) {
-            decoded.recycle()
-        }
         val fitMode = PhoneNavSubDisplayFitMode.fromConfig(fitModeRaw)
         val posted = mainHandler.post {
             if (mIsDestroyed) {

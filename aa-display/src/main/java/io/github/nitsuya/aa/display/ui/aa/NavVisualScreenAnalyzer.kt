@@ -70,6 +70,15 @@ class NavVisualScreenAnalyzer(
     private var reusableBmp: Bitmap? = null
     private var reusablePhoneColBmp: Bitmap? = null
     private var reusablePhoneMaskedBmp: Bitmap? = null
+    private var reusableScanBmp: Bitmap? = null
+    private var reusableScanPixels: IntArray? = null
+    private var reusableSigRowPixels: IntArray? = null
+    private var reusableSharpenSrc: IntArray? = null
+    private var reusableSharpenDst: IntArray? = null
+    private var reusableSharpenedBmp: Bitmap? = null
+    private val reusableEncodeStream = ByteArrayOutputStream(64 * 1024)
+    private val scanPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+    private val scanDstRect = Rect()
 
     @Volatile
     private var running = false
@@ -246,6 +255,15 @@ class NavVisualScreenAnalyzer(
             reusablePhoneColBmp = null
             runCatching { reusablePhoneMaskedBmp?.takeIf { !it.isRecycled }?.recycle() }
             reusablePhoneMaskedBmp = null
+            runCatching { reusableScanBmp?.takeIf { !it.isRecycled }?.recycle() }
+            reusableScanBmp = null
+            runCatching { reusableSharpenedBmp?.takeIf { !it.isRecycled }?.recycle() }
+            reusableSharpenedBmp = null
+            reusableScanPixels = null
+            reusableSigRowPixels = null
+            reusableSharpenSrc = null
+            reusableSharpenDst = null
+            reusableEncodeStream.reset()
             copyHandler = null
             runCatching { copyThread?.quitSafely() }
             copyThread = null
@@ -385,6 +403,62 @@ class NavVisualScreenAnalyzer(
         }
     }
 
+    private fun obtainReusableScanBitmap(width: Int, height: Int): Bitmap {
+        synchronized(lock) {
+            val existing = reusableScanBmp
+            if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+                return existing
+            }
+            existing?.takeIf { !it.isRecycled }?.recycle()
+            return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                reusableScanBmp = it
+            }
+        }
+    }
+
+    private fun obtainReusableScanPixels(size: Int): IntArray {
+        val existing = reusableScanPixels
+        if (existing != null && existing.size == size) return existing
+        return IntArray(size).also { reusableScanPixels = it }
+    }
+
+    private fun obtainReusableSigRowPixels(width: Int): IntArray {
+        val existing = reusableSigRowPixels
+        if (existing != null && existing.size >= width) return existing
+        return IntArray(width).also { reusableSigRowPixels = it }
+    }
+
+    private fun obtainReusableSharpenedBitmap(width: Int, height: Int): Bitmap {
+        synchronized(lock) {
+            val existing = reusableSharpenedBmp
+            if (existing != null && !existing.isRecycled && existing.width == width && existing.height == height) {
+                return existing
+            }
+            existing?.takeIf { !it.isRecycled }?.recycle()
+            return Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).also {
+                reusableSharpenedBmp = it
+            }
+        }
+    }
+
+    private fun applySenderSideSharpen(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w < 3 || h < 3) return src
+        val total = w * h
+        val srcBuf = reusableSharpenSrc?.takeIf { it.size == total }
+            ?: IntArray(total).also { reusableSharpenSrc = it }
+        val dstBuf = reusableSharpenDst?.takeIf { it.size == total }
+            ?: IntArray(total).also { reusableSharpenDst = it }
+        src.getPixels(srcBuf, 0, w, 0, 0, w, h)
+        if (!PhoneNavSubDisplayPolicy.applyMildSharpenInto(srcBuf, dstBuf, w, h)) {
+            return src
+        }
+        val outBmp = obtainReusableSharpenedBitmap(w, h)
+        outBmp.setPixels(dstBuf, 0, w, 0, 0, w, h)
+        return outBmp
+    }
+
     private fun requestCapture() {
         val needCluster = NavNotificationBus.isActive()
         val needPhoneSub = phoneSubDisplayEnabled
@@ -511,12 +585,11 @@ class NavVisualScreenAnalyzer(
             val scanW = minOf(SCAN_WIDTH, fw).coerceAtLeast(1)
             val scanH = (fh.toFloat() * scanW.toFloat() / fw.toFloat()).roundToInt().coerceAtLeast(1)
 
-            val scanBmp = Bitmap.createScaledBitmap(frame, scanW, scanH, true)
-            val scanPixels = IntArray(scanW * scanH)
+            val scanBmp = obtainReusableScanBitmap(scanW, scanH)
+            scanDstRect.set(0, 0, scanW, scanH)
+            Canvas(scanBmp).drawBitmap(frame, null, scanDstRect, scanPaint)
+            val scanPixels = obtainReusableScanPixels(scanW * scanH)
             scanBmp.getPixels(scanPixels, 0, scanW, 0, 0, scanW, scanH)
-            if (scanBmp !== frame && !scanBmp.isRecycled) {
-                scanBmp.recycle()
-            }
 
             val fgPkg = NavNotificationBus.lastForegroundPackage?.takeIf { it.isNotBlank() }
             if (NavVisualBannerDetector.prefersVisualTopBanner(fgPkg)) {
@@ -1029,22 +1102,16 @@ class NavVisualScreenAnalyzer(
                     if (phoneNavActive && sig == lastPhoneFrameSignature) {
                         null
                     } else {
-                        val stream = ByteArrayOutputStream(128 * 1024)
-                        val pngOk = bmpToEncode.compress(Bitmap.CompressFormat.PNG, 100, stream)
-                        val bytes = if (pngOk && stream.size() <= MAX_PHONE_BINDER_BYTES) {
-                            stream.toByteArray()
-                        } else {
-                            stream.reset()
-                            if (bmpToEncode.compress(Bitmap.CompressFormat.WEBP_LOSSY, 92, stream)) {
-                                stream.toByteArray()
-                            } else {
-                                null
-                            }
+                        val finalBmp = runCatching { applySenderSideSharpen(bmpToEncode) }.getOrElse {
+                            Log.w(TAG, "applySenderSideSharpen failed; using unsharpened bitmap", it)
+                            bmpToEncode
                         }
-                        if (bytes != null && bytes.isNotEmpty()) {
+                        reusableEncodeStream.reset()
+                        val ok = finalBmp.compress(Bitmap.CompressFormat.WEBP_LOSSY, 92, reusableEncodeStream)
+                        if (ok && reusableEncodeStream.size() in 1..MAX_PHONE_BINDER_BYTES) {
                             lastPhoneFrameSignature = sig
                             phoneNavActive = true
-                            bytes
+                            reusableEncodeStream.toByteArray()
                         } else {
                             null
                         }
@@ -1068,8 +1135,7 @@ class NavVisualScreenAnalyzer(
     private fun computeColumnSignature(bitmap: Bitmap): Long {
         val w = bitmap.width
         val h = bitmap.height
-        val pixels = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+        val rowPixels = obtainReusableSigRowPixels(w)
         var hash = -3750763034362895579L // FNV-1a 64-bit offset basis
         val prime = 1099511628211L
         hash = (hash xor w.toLong()) * prime
@@ -1078,10 +1144,10 @@ class NavVisualScreenAnalyzer(
         val stepY = 4
         var y = 0
         while (y < h) {
-            val rowOffset = y * w
+            bitmap.getPixels(rowPixels, 0, w, 0, y, w, 1)
             var x = 0
             while (x < w) {
-                val px = pixels[rowOffset + x]
+                val px = rowPixels[x]
                 val quantized = ((px ushr 19) and 0x1F) shl 10 or
                     (((px ushr 11) and 0x1F) shl 5) or
                     ((px ushr 3) and 0x1F)

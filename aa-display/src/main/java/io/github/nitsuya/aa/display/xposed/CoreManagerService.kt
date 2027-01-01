@@ -332,10 +332,11 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     }
 
     override fun touch(event: MotionEvent) {
-        val adapter = mAaVirtualDisplayAdapter
-        runBlocking(Dispatchers.IO) {
-//        runMain {
-            adapter?.onTouch(event)
+        val ident = Binder.clearCallingIdentity()
+        try {
+            mAaVirtualDisplayAdapter?.onTouch(event)
+        } finally {
+            Binder.restoreCallingIdentity(ident)
         }
     }
 
@@ -551,9 +552,11 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     }
 
     override fun touchOnDisplay(displayId: Int, event: MotionEvent) {
-        val adapter = adapterForDisplayId(displayId)
-        runBlocking(Dispatchers.IO) {
-            adapter?.onTouch(event)
+        val ident = Binder.clearCallingIdentity()
+        try {
+            adapterForDisplayId(displayId)?.onTouch(event)
+        } finally {
+            Binder.restoreCallingIdentity(ident)
         }
     }
 

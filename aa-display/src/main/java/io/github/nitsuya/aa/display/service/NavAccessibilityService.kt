@@ -59,6 +59,15 @@ class NavAccessibilityService : AccessibilityService() {
         @Volatile
         private var instanceRef: WeakReference<NavAccessibilityService>? = null
 
+        internal fun shouldKeepPolling(targetDisplayId: Int, busActive: Boolean): Boolean {
+            return (targetDisplayId != Display.INVALID_DISPLAY) || busActive
+        }
+
+        fun wakePollingIfNeeded() {
+            val service = instanceRef?.get() ?: return
+            service.mainHandler.post { service.ensurePollState() }
+        }
+
         fun captureInteractiveNodes(displayId: Int): Pair<String?, List<UiClickableNode>> {
             val service = instanceRef?.get() ?: return null to emptyList()
             return service.collectInteractiveNodesForDisplay(displayId)
@@ -124,6 +133,13 @@ class NavAccessibilityService : AccessibilityService() {
     private val pollRunnable = object : Runnable {
         override fun run() {
             if (!pollRunning) return
+            if (!shouldKeepPolling(NavNotificationBus.targetDisplayId, NavNotificationBus.isActive())) {
+                if (lastDefaultDisplayImeVisible) {
+                    syncDefaultDisplayImeOverlay(null)
+                }
+                pollRunning = false
+                return
+            }
             syncDefaultDisplayImeOverlay(null)
             if (NavNotificationBus.isActive()) {
                 scanDisplay(null)
@@ -190,7 +206,7 @@ class NavAccessibilityService : AccessibilityService() {
         instanceRef = WeakReference(this)
         NavNotificationBus.accessibilityServiceConnected = true
         NavNotificationBus.lastAccessibilityDiag = "CONNECTED"
-        startPoll()
+        ensurePollState()
     }
 
     override fun onUnbind(intent: Intent?): Boolean {
@@ -220,6 +236,9 @@ class NavAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (shouldKeepPolling(NavNotificationBus.targetDisplayId, NavNotificationBus.isActive()) && !pollRunning) {
+            startPoll()
+        }
         syncDefaultDisplayImeOverlay(event)
         if (!NavNotificationBus.isActive()) return
         val now = SystemClock.elapsedRealtime()
@@ -229,6 +248,17 @@ class NavAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    private fun ensurePollState() {
+        if (shouldKeepPolling(NavNotificationBus.targetDisplayId, NavNotificationBus.isActive())) {
+            startPoll()
+        } else {
+            if (lastDefaultDisplayImeVisible) {
+                syncDefaultDisplayImeOverlay(null)
+            }
+            stopPoll()
+        }
+    }
 
     private fun startPoll() {
         if (pollRunning) return

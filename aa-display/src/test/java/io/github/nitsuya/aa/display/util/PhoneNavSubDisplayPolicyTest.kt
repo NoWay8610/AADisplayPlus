@@ -1,5 +1,8 @@
 package io.github.nitsuya.aa.display.util
 
+import android.view.Display
+import io.github.nitsuya.aa.display.service.NavAccessibilityService
+import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -1162,5 +1165,30 @@ class PhoneNavSubDisplayPolicyTest {
         assertEquals(108f / 660f + 0.003f, s4!![1].topRatio, 0.001f)
         assertEquals(1.0f, s4[1].bottomRatio, 0.001f)
         assertEquals(0.062f, s4[1].topCornerRadiusRatio, 0.001f)
+    }
+
+    @Test
+    fun applyMildSharpenIntoMatchesAllocatingVersionAndValidatesBounds() {
+        val w = 4
+        val h = 4
+        val src = IntArray(w * h) { idx ->
+            val v = if ((idx / w + idx % w) % 2 == 0) 60 else 180
+            (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+        }
+        val expected = PhoneNavSubDisplayPolicy.applyMildSharpen(src, w, h)
+        val reused = IntArray(w * h)
+        assertTrue(PhoneNavSubDisplayPolicy.applyMildSharpenInto(src, reused, w, h))
+        assertArrayEquals(expected, reused)
+
+        assertFalse(PhoneNavSubDisplayPolicy.applyMildSharpenInto(src, IntArray(w * h - 1), w, h))
+        assertFalse(PhoneNavSubDisplayPolicy.applyMildSharpenInto(src, reused, 2, 2))
+    }
+
+    @Test
+    fun navAccessibilityShouldKeepPollingOnlyWhenDisplayOrBusActive() {
+        assertFalse(NavAccessibilityService.shouldKeepPolling(Display.INVALID_DISPLAY, busActive = false))
+        assertTrue(NavAccessibilityService.shouldKeepPolling(Display.INVALID_DISPLAY, busActive = true))
+        assertTrue(NavAccessibilityService.shouldKeepPolling(8, busActive = false))
+        assertTrue(NavAccessibilityService.shouldKeepPolling(8, busActive = true))
     }
 }

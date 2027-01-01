@@ -1122,6 +1122,20 @@ object PhoneNavSubDisplayPolicy {
             return pixels.copyOf()
         }
         val out = IntArray(width * height)
+        applyMildSharpenInto(pixels, out, width, height)
+        return out
+    }
+
+    fun applyMildSharpenInto(
+        pixels: IntArray,
+        out: IntArray,
+        width: Int,
+        height: Int,
+    ): Boolean {
+        val total = width * height
+        if (width < 3 || height < 3 || pixels.size < total || out.size < total) {
+            return false
+        }
         // Copy top and bottom border rows unchanged
         System.arraycopy(pixels, 0, out, 0, width)
         val lastRowOffset = (height - 1) * width
@@ -1157,7 +1171,7 @@ object PhoneNavSubDisplayPolicy {
                 out[idx] = 0xFF000000.toInt() or (outR shl 16) or (outG shl 8) or outB
             }
         }
-        return out
+        return true
     }
 
     private fun colorDiffL1(a: Int, b: Int): Int {

@@ -30,6 +30,7 @@ import io.github.nitsuya.aa.display.nav.NavClusterProtocolMode
 import io.github.nitsuya.aa.display.nav.NavCustomIconAtlas
 import io.github.nitsuya.aa.display.nav.NavCustomIconStore
 import io.github.nitsuya.aa.display.nav.NavNotificationBus
+import io.github.nitsuya.aa.display.service.NavAccessibilityService
 import io.github.nitsuya.aa.display.ui.aa.AaDisplayActivityKt
 import io.github.nitsuya.aa.display.ui.aa.CarGpsBridge
 import io.github.nitsuya.aa.display.ui.aa.CarNavigationBridge
@@ -533,6 +534,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
                     override fun onAvailableDisplay(displayId: Int, create: Boolean) {
                         this@AaMainFragment.displayId = displayId
                         NavNotificationBus.targetDisplayId = displayId
+                        NavAccessibilityService.wakePollingIfNeeded()
                         syncDisplayImePolicy()
                         runMain {
                             if (baseBinding.tvDisplay.isAvailable) {
@@ -806,6 +808,9 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             protocolMode = protocolMode,
         )
         if (relayEnabled || captureEnabled || phoneSubDisplayEnabled) {
+            if (relayEnabled || captureEnabled) {
+                NavAccessibilityService.wakePollingIfNeeded()
+            }
             navVisualAnalyzer?.start()
         } else {
             hudToastHandler.removeCallbacks(hideHudToastRunnable)
@@ -1731,6 +1736,7 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             override fun onAvailableDisplay(displayId: Int, create: Boolean) {
                 this@AaMainFragment.displayId = displayId
                 NavNotificationBus.targetDisplayId = displayId
+                NavAccessibilityService.wakePollingIfNeeded()
                 syncDisplayImePolicy()
                 runMain {
                     if (isAdded) {
