@@ -1,5 +1,6 @@
 package io.github.nitsuya.aa.display.ui.window
 
+import android.app.ActivityOptions
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -21,9 +22,11 @@ import android.os.ServiceManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.*
+import java.lang.reflect.Method
 import java.lang.reflect.Modifier
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import androidx.core.view.ViewCompat
 import androidx.core.view.allViews
 import androidx.core.view.updateLayoutParams
@@ -37,6 +40,7 @@ import io.github.nitsuya.aa.display.util.AABroadcastConst
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.AcquiredResource
+import io.github.nitsuya.aa.display.util.BlackoutBacklightPolicy
 import io.github.nitsuya.aa.display.util.BlackoutMode
 import io.github.nitsuya.aa.display.util.PhoneDisplayPriorState
 import io.github.nitsuya.aa.display.util.PhoneNavSubDisplayFitMode
@@ -189,20 +193,29 @@ class DisplayWindow(
         fun init(){
             try {
                 if(mScreenOffReplaceLockScreen){
-                    powerHook.acquire({ AndroidHook.Power.hook() }, { AndroidHook.Power.unHook() })
-                } else if(isSupportInteractive){
-                    receiver.acquire({ mContext.registerReceiver(this, addAction(IntentFilter())) }, {
-                        mContext.unregisterReceiver(this)
-                    })
-                    onReceive(mContext, if(Instances.powerManager.isInteractive) Intent.ACTION_SCREEN_ON else Intent.ACTION_SCREEN_OFF)
+                    val hooked = AndroidHook.Power.setActive(true)
+                    if (hooked) {
+                        powerHook.acquire({ }, { AndroidHook.Power.setActive(false) })
+                    } else {
+                        log(TAG, "interactiveMonitor.init: power hook not yet installed; will retry on resume")
+                    }
                 } else {
-                    wakeLock.acquire({
-                        val acquiredMonitor = monitor ?: Instances.powerManagerHidden.newWakeLock(
-                            PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
-                            "${BuildConfig.APPLICATION_ID}:Monitor", displayAdapter.mDisplayId
-                        ).apply { setReferenceCounted(false) }.also { monitor = it }
-                        if (!acquiredMonitor.isHeld) acquiredMonitor.acquire()
-                    }, { monitor?.takeIf { it.isHeld }?.release() })
+                    AndroidHook.Power.setActive(false)
+                    powerHook.release { AndroidHook.Power.setActive(false) }
+                    if(isSupportInteractive){
+                        receiver.acquire({ mContext.registerReceiver(this, addAction(IntentFilter())) }, {
+                            mContext.unregisterReceiver(this)
+                        })
+                        onReceive(mContext, if(Instances.powerManager.isInteractive) Intent.ACTION_SCREEN_ON else Intent.ACTION_SCREEN_OFF)
+                    } else {
+                        wakeLock.acquire({
+                            val acquiredMonitor = monitor ?: Instances.powerManagerHidden.newWakeLock(
+                                PowerManager.SCREEN_BRIGHT_WAKE_LOCK,
+                                "${BuildConfig.APPLICATION_ID}:Monitor", displayAdapter.mDisplayId
+                            ).apply { setReferenceCounted(false) }.also { monitor = it }
+                            if (!acquiredMonitor.isHeld) acquiredMonitor.acquire()
+                        }, { monitor?.takeIf { it.isHeld }?.release() })
+                    }
                 }
                 contextHooks.acquire({ AndroidHook.FuckAppUseApplicationContext.hook() }, {
                     AndroidHook.FuckAppUseApplicationContext.unHook()
@@ -216,7 +229,8 @@ class DisplayWindow(
             fun report(name: String, error: Throwable?) {
                 if (error != null) log(TAG, "auxiliary $name cleanup failed", error)
             }
-            report("power hook", powerHook.release { AndroidHook.Power.unHook() })
+            powerHook.release { AndroidHook.Power.setActive(false) }
+            report("power hook", runCatching { AndroidHook.Power.setActive(false) }.exceptionOrNull())
             report("receiver", receiver.release {
                 mContext.unregisterReceiver(this)
                 onReceive(mContext, Intent.ACTION_SCREEN_ON)
@@ -456,10 +470,17 @@ class DisplayWindow(
         }
     }
 
+    private fun refreshScreenOffConfig() {
+        val latestConfig = CoreManagerService.reloadConfig()
+        mScreenOffReplaceLockScreen = AADisplayConfig.ScreenOffReplaceLockScreen.get(latestConfig)
+        mBlackOverlayFallback = AADisplayConfig.ScreenOffBlackOverlayFallback.get(latestConfig)
+    }
+
     suspend fun onResume(width: Int, height: Int){
         mDisplayWidth = width
         mDisplayHeight = height
         mIsDestroyed = false
+        refreshScreenOffConfig()
         interactiveMonitor.init()
         mDestroyJob?.cancelAndJoin()
         updateDipslaySize()
@@ -766,7 +787,10 @@ class DisplayWindow(
     }
 
     private fun ensureNavSubDisplayOverlayAdded(): Boolean {
-        if (mNavSubDisplayView != null) return true
+        if (mNavSubDisplayView != null) {
+            restoreNormalBacklight()
+            return true
+        }
         // Save and exit prior blackout/power-off state so guidance is visible.
         when {
             mBlackoutView != null -> {
@@ -791,6 +815,7 @@ class DisplayWindow(
                 mNavSubDisplayPriorState = PhoneDisplayPriorState.NORMAL_ON
             }
         }
+        restoreNormalBacklight()
 
         val buildParams: (Int) -> WindowManager.LayoutParams = { windowType ->
             WindowManager.LayoutParams(
@@ -933,6 +958,77 @@ class DisplayWindow(
     private var mBlackoutView: View? = null
     private var mBlackoutWindowManager: WindowManager? = null
     @Volatile
+    private var mTemporaryBacklightApplied: Boolean = false
+    private val setTemporaryBrightnessMethod: Pair<Method, Boolean>? by lazy {
+        val dmClass = Instances.displayManager.javaClass
+        val withDisplayId = runCatching {
+            dmClass.getMethod("setTemporaryBrightness", Int::class.javaPrimitiveType, Float::class.javaPrimitiveType)
+        }.getOrNull()
+        if (withDisplayId != null) {
+            log(TAG, "DisplayManager.setTemporaryBrightness(int, float) resolved")
+            withDisplayId to true
+        } else {
+            val singleArg = runCatching {
+                dmClass.getMethod("setTemporaryBrightness", Float::class.javaPrimitiveType)
+            }.getOrNull()
+            if (singleArg != null) {
+                log(TAG, "DisplayManager.setTemporaryBrightness(float) resolved")
+                singleArg to false
+            } else {
+                log(TAG, "DisplayManager.setTemporaryBrightness not found")
+                null
+            }
+        }
+    }
+
+    private fun setTemporaryDisplayBrightness(brightness: Float): Boolean {
+        val resolved = setTemporaryBrightnessMethod ?: return false
+        val (method, takesDisplayId) = resolved
+        val ident = Binder.clearCallingIdentity()
+        return try {
+            runCatching {
+                if (takesDisplayId) {
+                    method.invoke(Instances.displayManager, Display.DEFAULT_DISPLAY, brightness)
+                } else {
+                    method.invoke(Instances.displayManager, brightness)
+                }
+                true
+            }.onFailure {
+                log(TAG, "setTemporaryDisplayBrightness($brightness) failed", it)
+            }.getOrDefault(false)
+        } finally {
+            Binder.restoreCallingIdentity(ident)
+        }
+    }
+
+    private fun syncBacklightOverride() {
+        val target = BlackoutBacklightPolicy.resolveBacklightTarget(
+            blackoutOverlayVisible = mBlackoutView != null,
+            imeActive = mImeBackdropView != null || mImePriorState != null || mImeHidNavSubDisplay,
+            navSubDisplayVisible = mNavSubDisplayView != null && mNavSubDisplayView?.visibility == View.VISIBLE,
+        )
+        val update = BlackoutBacklightPolicy.resolveTemporaryBrightnessUpdate(
+            currentlyApplied = mTemporaryBacklightApplied,
+            target = target,
+        ) ?: return
+        val success = setTemporaryDisplayBrightness(update)
+        if (update.isNaN()) {
+            mTemporaryBacklightApplied = false
+            log(TAG, "syncBacklightOverride: restored normal backlight (success=$success)")
+        } else if (success) {
+            mTemporaryBacklightApplied = true
+            log(TAG, "syncBacklightOverride: applied min backlight=$update")
+        }
+    }
+
+    private fun restoreNormalBacklight() {
+        if (!mTemporaryBacklightApplied) return
+        val success = setTemporaryDisplayBrightness(BlackoutBacklightPolicy.RESTORE_BACKLIGHT_BRIGHTNESS)
+        mTemporaryBacklightApplied = false
+        log(TAG, "restoreNormalBacklight: restored normal backlight (success=$success)")
+    }
+
+    @Volatile
     private var mImeBackdropView: View? = null
     private var mImeBackdropWindowManager: WindowManager? = null
     private var mImeBackdropParams: WindowManager.LayoutParams? = null
@@ -1021,10 +1117,58 @@ class DisplayWindow(
         mLastImeBackdropHeight = 0
     }
 
+    private fun dismissRecentsOnDefaultDisplayIfNeeded() {
+        runIO {
+            val ident = Binder.clearCallingIdentity()
+            try {
+                runCatching {
+                    val tasks = Instances.iActivityTaskManager.getAllRootTaskInfosOnDisplay(Display.DEFAULT_DISPLAY)
+                    if (tasks.isEmpty()) return@runCatching
+                    val topTask = tasks.firstOrNull { task ->
+                        runCatching { task.javaClass.getField("visible").getBoolean(task) }.getOrDefault(false)
+                    } ?: tasks.firstOrNull() ?: return@runCatching
+                    val topActivityType = runCatching {
+                        topTask.javaClass.getField("topActivityType").getInt(topTask)
+                    }.getOrDefault(0)
+                    val topClassName = topTask.topActivity?.className
+                    if (!BlackoutBacklightPolicy.isRecentsBlockingPhoneIme(topActivityType, topClassName)) {
+                        return@runCatching
+                    }
+                    val homeIntent = Intent(Intent.ACTION_MAIN)
+                        .addCategory(Intent.CATEGORY_HOME)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    val options = ActivityOptions.makeBasic().apply {
+                        launchDisplayId = Display.DEFAULT_DISPLAY
+                    }.toBundle()
+                    val started = runCatching {
+                        val ctx = CoreManagerService.systemContext
+                        ctx.startActivity(homeIntent, options)
+                        true
+                    }.getOrElse {
+                        runCatching {
+                            mContext.startActivity(homeIntent, options)
+                            true
+                        }.getOrDefault(false)
+                    }
+                    if (started) {
+                        log(TAG, "dismissRecentsOnDefaultDisplayIfNeeded: dismissed recents ($topClassName, type=$topActivityType) on Display 0")
+                    } else {
+                        log(TAG, "dismissRecentsOnDefaultDisplayIfNeeded: failed to launch home to dismiss recents ($topClassName)")
+                    }
+                }.onFailure {
+                    log(TAG, "dismissRecentsOnDefaultDisplayIfNeeded failed", it)
+                }
+            } finally {
+                Binder.restoreCallingIdentity(ident)
+            }
+        }
+    }
+
     fun setPhoneImeActive(active: Boolean, imeTopPx: Int = 0) {
         mainHandler.post {
             if (active) {
                 if (mIsDestroyed) return@post
+                dismissRecentsOnDefaultDisplayIfNeeded()
                 if (mImeBackdropView != null) {
                     updateImeBackdropHeight(imeTopPx)
                     return@post
@@ -1036,6 +1180,7 @@ class DisplayWindow(
                         mImeHidNavSubDisplay = true
                         mImePriorState = null
                         mNavSubDisplayView?.visibility = View.GONE
+                        restoreNormalBacklight()
                         log(TAG, "setPhoneImeActive(true): hid nav sub-display backdrop=$backdropShown imeTopPx=$imeTopPx")
                     }
                     mBlackoutView != null -> {
@@ -1043,6 +1188,7 @@ class DisplayWindow(
                         mImePriorState = PhoneDisplayPriorState.BLACKOUT_OVERLAY
                         mImeHidNavSubDisplay = false
                         hideBlackoutOverlay()
+                        restoreNormalBacklight()
                         log(TAG, "setPhoneImeActive(true): released blackout overlay backdrop=$backdropShown imeTopPx=$imeTopPx")
                     }
                     !mDisplayPower -> {
@@ -1060,6 +1206,7 @@ class DisplayWindow(
                             }
                             mDisplayPower = true
                         }
+                        restoreNormalBacklight()
                         log(TAG, "setPhoneImeActive(true): woke physical display backdrop=$backdropShown imeTopPx=$imeTopPx")
                     }
                 }
@@ -1079,6 +1226,7 @@ class DisplayWindow(
                         prior == PhoneDisplayPriorState.BLACKOUT_OVERLAY -> {
                             showBlackoutOverlay()
                             removeImeBackdropOverlay()
+                            syncBacklightOverride()
                             log(TAG, "setPhoneImeActive(false): restored blackout overlay")
                         }
                         prior == PhoneDisplayPriorState.PHYSICAL_POWER_OFF -> {
@@ -1118,21 +1266,27 @@ class DisplayWindow(
         return mContext to Instances.windowManager
     }
 
-    private fun runOnMainSync(timeoutMs: Long = 500L, action: () -> Unit): Boolean {
+    private fun runOnMainSync(timeoutMs: Long = 1000L, action: () -> Unit): Boolean {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             action()
             return true
         }
+        val cancelled = AtomicBoolean(false)
         val latch = CountDownLatch(1)
         val posted = mainHandler.post {
             try {
+                if (cancelled.get()) return@post
                 action()
             } finally {
                 latch.countDown()
             }
         }
         if (!posted) return false
-        return runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        val completed = runCatching { latch.await(timeoutMs, TimeUnit.MILLISECONDS) }.getOrDefault(false)
+        if (!completed) {
+            cancelled.set(true)
+        }
+        return completed
     }
 
     private fun showBlackoutOverlay(): Boolean {
@@ -1155,7 +1309,7 @@ class DisplayWindow(
                 ).apply {
                     gravity = Gravity.START or Gravity.TOP
                     layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    screenBrightness = 0f
+                    screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_OFF
                     buttonBrightness = 0f
                 }
             }
@@ -1188,6 +1342,8 @@ class DisplayWindow(
                     mBlackoutView = view
                     mBlackoutWindowManager = targetWm
                     mDisplayPower = false
+                    syncBacklightOverride()
+                    dismissRecentsOnDefaultDisplayIfNeeded()
                     added = true
                     val targetDisplayId = runCatching { targetContext.display?.displayId }.getOrNull() ?: Display.DEFAULT_DISPLAY
                     log(TAG, "showBlackoutOverlay: active via $label displayId=$targetDisplayId")
@@ -1220,6 +1376,7 @@ class DisplayWindow(
             mBlackoutWindowManager = null
             mBlackoutView = null
             mDisplayPower = true
+            syncBacklightOverride()
         }
         if (!completed) {
             log(TAG, "hideBlackoutOverlay: main thread dispatch timed out")
@@ -1264,6 +1421,8 @@ class DisplayWindow(
 
     fun toggleDisplayPower(displayPower: Boolean = !mDisplayPower): Boolean {
         val latestConfig = CoreManagerService.reloadConfig()
+        mScreenOffReplaceLockScreen = AADisplayConfig.ScreenOffReplaceLockScreen.get(latestConfig)
+        mBlackOverlayFallback = AADisplayConfig.ScreenOffBlackOverlayFallback.get(latestConfig)
         val doubleTapVoiceEnabled = AADisplayConfig.BlackoutDoubleTapVoiceEnabled.get(latestConfig)
         val blackoutMode = VoiceControlPolicy.resolveBlackoutMode(
             screenOffReplaceLockScreen = mScreenOffReplaceLockScreen,
@@ -1290,6 +1449,7 @@ class DisplayWindow(
                 mNavSubDisplayPriorState = PhoneDisplayPriorState.NORMAL_ON
             }
             hideBlackoutOverlay()
+            restoreNormalBacklight()
             synchronized(displayPowerLock) {
                 val token = getDisplayToken()
                 if (token != null) {
@@ -1436,6 +1596,7 @@ class DisplayWindow(
         mNavSubDisplayPriorState = null
         removeNavSubDisplayOverlayView()
         hideBlackoutOverlay()
+        restoreNormalBacklight()
         hideMirror()
         hideController()
     }

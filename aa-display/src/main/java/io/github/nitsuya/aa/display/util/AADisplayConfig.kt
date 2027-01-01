@@ -38,6 +38,7 @@ sealed class AADisplayConfig<T>(val key: String) {
     object ExperimentalAllowlistNavPackage: BooleanConfig("ExperimentalAllowlistNavPackage", false)
     object ForceRightAngle: BooleanConfig("ForceRightAngle", true)
     object DisplayImePolicy: IntConfig("DisplayImePolicy", 0) //WindowManager.DISPLAY_IME_POLICY_LOCAL:0, WindowManager.DISPLAY_IME_POLICY_FALLBACK_DISPLAY:1
+    object PhoneDisplayNightMode: StringConfig("PhoneDisplayNightMode", io.github.nitsuya.aa.display.util.PhoneDisplayNightMode.FOLLOW_PHONE.configValue)
     object MediaBarEnabled: BooleanConfig("MediaBarEnabled", false)
     object MediaBarPosition: StringConfig("MediaBarPosition", "bottom")
     object MediaBarRestorePlaybackModes: BooleanConfig("MediaBarRestorePlaybackModes", true)
@@ -51,6 +52,7 @@ sealed class AADisplayConfig<T>(val key: String) {
     object CarGpsOverrideEnabled: BooleanConfig("CarGpsOverrideEnabled", false)
     object CarGpsOverrideMode: StringConfig("CarGpsOverrideMode", "system")
     object CarGpsStaleTimeoutSec: IntConfig("CarGpsStaleTimeoutSec", CarGpsPolicy.DEFAULT_STALE_TIMEOUT_SEC)
+    object SysbarGpsIndicatorEnabled: BooleanConfig("SysbarGpsIndicatorEnabled", false)
     object GpsDebugBarEnabled: BooleanConfig("GpsDebugBarEnabled", false)
     object GpsDebugBarPosition: StringConfig("GpsDebugBarPosition", "top")
     object CarNavClusterEnabled: BooleanConfig("CarNavClusterEnabled", false)

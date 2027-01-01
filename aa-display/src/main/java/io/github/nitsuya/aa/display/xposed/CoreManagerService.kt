@@ -13,6 +13,7 @@ import io.github.nitsuya.aa.display.ui.window.DisplayWindow
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.ProjectionOwner
+import io.github.nitsuya.aa.display.xposed.hook.AndroidHook
 import io.github.nitsuya.aa.display.xposed.hook.CarLocationHook
 import io.github.nitsuya.aa.display.xposed.util.Instances
 import io.github.nitsuya.template.bases.runIO
@@ -102,6 +103,10 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
 
             TipUtil.init(systemContext, "[AADisplay] ")
             Instances.init(systemContext)
+            if (!AndroidHook.Power.isHooked()) {
+                val recovered = AndroidHook.Power.ensureHooked()
+                log(TAG, "systemReady: power hook recovery result=$recovered")
+            }
 
 //            runIO {
 //                try{
@@ -195,7 +200,15 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
                 configProvider.reload()
                 cachedConfig = null
                 onReconnected(width, height, densityDpi)
-                runCatching { mDisplayWindow?.onResume(width, height) }
+                runCatching {
+                    val window = mDisplayWindow
+                    if (window == null) {
+                        log(TAG, "onCreateDisplay(reconnect): mDisplayWindow is null; recreating")
+                        mDisplayWindow = DisplayWindow(CommonContextWrapper.createAppCompatContext(systemContext), this, width, height, densityDpi)
+                    } else {
+                        window.onResume(width, height)
+                    }
+                }
                     .onFailure { log(TAG, "auxiliary reconnect failed; core display remains usable", it) }
                 if (projectionOwner.current === this && isReady) runCatching {
                     listener.onAvailableDisplay(this.mDisplayId, false)

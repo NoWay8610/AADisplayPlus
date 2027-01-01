@@ -271,6 +271,16 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                 true
             }
 
+            findPreference<Preference>(AADisplayConfig.SysbarGpsIndicatorEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
+                val enabled = (newValue == true)
+                runCatching {
+                    requireContext().sendBroadcast(Intent(AABroadcastConst.ACTION_SYNC_SPLIT_UI).apply {
+                        putExtra(AABroadcastConst.EXTRA_GPS_INDICATOR_ENABLED, enabled)
+                    })
+                }
+                true
+            }
+
             findPreference<Preference>(AADisplayConfig.GpsDebugBarEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
                 if (newValue == true) {
                     ensureLocationPermissionIfNeeded()
@@ -368,6 +378,25 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
             }
             findPreference<Preference>(AADisplayConfig.PhoneNavSubDisplayEnabled.key)?.setOnPreferenceChangeListener { _, newValue ->
                 updatePhoneNavSubDisplayPreferences(enabledOverride = (newValue == true))
+                true
+            }
+            findPreference<Preference>(AADisplayConfig.PhoneNavSubDisplayMaskBg.key)?.setOnPreferenceChangeListener { _, newValue ->
+                if (newValue == true && !NavAccessibilityService.isEnabled(requireContext())) {
+                    MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(R.string.dialog_phone_nav_mask_bg_need_accessibility_title)
+                        .setMessage(R.string.dialog_phone_nav_mask_bg_need_accessibility_message)
+                        .setPositiveButton(R.string.dialog_open_accessibility_settings) { _, _ ->
+                            runCatching {
+                                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                            }
+                        }
+                        .setNegativeButton(android.R.string.cancel, null)
+                        .show()
+                }
+                true
+            }
+            findPreference<Preference>(AADisplayConfig.PhoneDisplayNightMode.key)?.setOnPreferenceChangeListener { _, _ ->
+                view?.post { activity?.recreate() }
                 true
             }
             updateNotificationAccessSummary()

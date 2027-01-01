@@ -55,4 +55,11 @@
         <item>キャンセルのみ</item>
         <item>マップの現在位置に戻る</item>
     </string-array>
+
+    <string-array name="phone_display_night_mode_keys">
+        <item>スマホのシステム設定を維持（推奨）</item>
+        <item>Android Auto に連動</item>
+        <item>ライトモード固定</item>
+        <item>ダークモード固定</item>
+    </string-array>
 </resources>

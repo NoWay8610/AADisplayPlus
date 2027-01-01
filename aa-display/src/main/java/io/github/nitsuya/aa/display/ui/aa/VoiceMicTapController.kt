@@ -33,6 +33,8 @@ class VoiceMicTapController(
         private const val TAG = "AADisplay_VoiceMicTap"
         private const val FRAME_CAPTURE_TIMEOUT_MS = 1_500L
         private const val VOICE_SESSION_WINDOW_MS = 25_000L
+        private const val VOICE_IME_SUPPRESS_IN_FLIGHT_MS = 4_000L
+        private const val VOICE_IME_SUPPRESS_SETTLE_MS = 1_500L
     }
 
     private val inFlight = AtomicBoolean(false)
@@ -68,6 +70,10 @@ class VoiceMicTapController(
             Log.i(TAG, "triggerOrCancelAsync skipped: already in flight (source=$source)")
             return
         }
+        NavNotificationBus.extendPhoneImeOverlaySuppression(
+            SystemClock.elapsedRealtime(),
+            VOICE_IME_SUPPRESS_IN_FLIGHT_MS,
+        )
         executor.execute {
             var result = VoiceActionResult.TRIGGER_FAILED
             try {
@@ -112,6 +118,10 @@ class VoiceMicTapController(
                 Log.w(TAG, "triggerOrCancelAsync failed (source=$source)", e)
                 result = VoiceActionResult.TRIGGER_FAILED
             } finally {
+                NavNotificationBus.setPhoneImeOverlaySuppression(
+                    SystemClock.elapsedRealtime(),
+                    VOICE_IME_SUPPRESS_SETTLE_MS,
+                )
                 inFlight.set(false)
                 onFinished(result)
             }
@@ -119,6 +129,7 @@ class VoiceMicTapController(
     }
 
     fun shutdown() {
+        NavNotificationBus.clearPhoneImeOverlaySuppression()
         runCatching { executor.shutdownNow() }
     }
 

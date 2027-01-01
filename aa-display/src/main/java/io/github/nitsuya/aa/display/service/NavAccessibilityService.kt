@@ -148,7 +148,8 @@ class NavAccessibilityService : AccessibilityService() {
         var imeOnDefault = false
         var imeTopPx = 0
         var focusedEditable = false
-        val visible = if (vdId == Display.INVALID_DISPLAY) {
+        val voiceImeSuppressed = NavNotificationBus.isPhoneImeOverlaySuppressed(now)
+        val visible = if (vdId == Display.INVALID_DISPLAY || voiceImeSuppressed) {
             false
         } else {
             val prefs = getSharedPreferences(AADisplayConfig.ConfigName, Context.MODE_PRIVATE)
@@ -178,7 +179,7 @@ class NavAccessibilityService : AccessibilityService() {
             lastDefaultDisplayImeTopPx = if (visible) imeTopPx else 0
             Log.i(
                 TAG,
-                "syncDefaultDisplayImeOverlay: visible=$visible imeOnDefault=$imeOnDefault imeTopPx=$imeTopPx focusedEditable=$focusedEditable vdId=$vdId",
+                "syncDefaultDisplayImeOverlay: visible=$visible imeOnDefault=$imeOnDefault imeTopPx=$imeTopPx focusedEditable=$focusedEditable voiceImeSuppressed=$voiceImeSuppressed vdId=$vdId",
             )
             runCatching { CoreApi.setPhoneImeActive(visible, imeTopPx) }
         }

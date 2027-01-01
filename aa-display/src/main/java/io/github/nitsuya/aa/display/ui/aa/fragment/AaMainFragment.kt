@@ -220,6 +220,8 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     private var carGpsBridge: CarGpsBridge? = null
     private var lastGpsDebugEnabled: Boolean? = null
     private var lastGpsDebugPosition: MediaBarPosition? = null
+    private var lastSysbarGpsIndicatorEnabled: Boolean? = null
+    private var lastSysbarGpsCarActive: Boolean = false
     private var carNavigationBridge: CarNavigationBridge? = null
     private var navVisualAnalyzer: NavVisualScreenAnalyzer? = null
     private var voiceMicTapController: VoiceMicTapController? = null
@@ -268,6 +270,11 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
         }
         if (key == null || key == AADisplayConfig.DisplayImePolicy.key) {
             syncDisplayImePolicy()
+        }
+        if (key == null || key == AADisplayConfig.SysbarGpsIndicatorEnabled.key || key == AADisplayConfig.CarGpsOverrideEnabled.key) {
+            runMain {
+                if (isAdded) refreshGpsConfig()
+            }
         }
     }
 
@@ -750,6 +757,23 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             staleTimeoutMs = staleTimeoutMs,
             debugEnabled = debugEnabled,
         )
+        syncSysbarGpsIndicator(force = true)
+    }
+
+    private fun syncSysbarGpsIndicator(force: Boolean = false) {
+        if (!isAdded || !::config.isInitialized) return
+        val enabled = AADisplayConfig.SysbarGpsIndicatorEnabled.get(config)
+        val carActive = lastSysbarGpsCarActive
+        if (!force && enabled == lastSysbarGpsIndicatorEnabled) return
+        lastSysbarGpsIndicatorEnabled = enabled
+        runCatching {
+            requireContext().sendBroadcast(Intent(AABroadcastConst.ACTION_SYNC_SPLIT_UI).apply {
+                putExtra(AABroadcastConst.EXTRA_GPS_INDICATOR_ENABLED, enabled)
+                putExtra(AABroadcastConst.EXTRA_GPS_CAR_ACTIVE, carActive)
+            })
+        }.onFailure {
+            Log.w(TAG, "syncSysbarGpsIndicator broadcast failed", it)
+        }
     }
 
     private fun refreshNavConfig() {
@@ -984,6 +1008,14 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     }
 
     private fun renderGpsSnapshot(snapshot: GpsDebugSnapshot) {
+        val carActive = CarGpsPolicy.isCarGpsSourceActive(
+            overrideEnabled = snapshot.overrideEnabled,
+            statusActive = snapshot.overrideStatus == GpsOverrideStatus.ACTIVE,
+        )
+        if (carActive != lastSysbarGpsCarActive) {
+            lastSysbarGpsCarActive = carActive
+            syncSysbarGpsIndicator(force = true)
+        }
         if (lastGpsDebugEnabled != true) return
         val modeTag = if (snapshot.overrideMode == CarGpsOverrideMode.SYSTEM) "SYS" else "MOCK"
         val statusText = when (snapshot.overrideStatus) {
@@ -1247,11 +1279,15 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
     private fun syncSplitUiToAa() {
         if (!isAdded || !::config.isInitialized) return
         val order = SysbarButtonOrder.fromConfig(AADisplayConfig.SysbarButtonOrder.get(config)).configValue
+        val gpsEnabled = AADisplayConfig.SysbarGpsIndicatorEnabled.get(config)
+        lastSysbarGpsIndicatorEnabled = gpsEnabled
         runCatching {
             requireContext().sendBroadcast(Intent(AABroadcastConst.ACTION_SYNC_SPLIT_UI).apply {
                 putExtra(AABroadcastConst.EXTRA_SPLIT_FEATURE_ACTIVE, pseudoSplitFeatureActive)
                 putExtra(AABroadcastConst.EXTRA_SPLIT_ENABLED, splitEnabled)
                 putExtra(AABroadcastConst.EXTRA_SYSBAR_ORDER, order)
+                putExtra(AABroadcastConst.EXTRA_GPS_INDICATOR_ENABLED, gpsEnabled)
+                putExtra(AABroadcastConst.EXTRA_GPS_CAR_ACTIVE, lastSysbarGpsCarActive)
             })
         }.onFailure {
             Log.w(TAG, "syncSplitUiToAa broadcast failed", it)

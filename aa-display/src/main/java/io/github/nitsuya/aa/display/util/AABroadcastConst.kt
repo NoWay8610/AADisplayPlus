@@ -12,6 +12,8 @@ interface AABroadcastConst {
         val EXTRA_SPLIT_FEATURE_ACTIVE = "aa.display.extra.SPLIT_FEATURE_ACTIVE"
         val EXTRA_SPLIT_ENABLED = "aa.display.extra.SPLIT_ENABLED"
         val EXTRA_SYSBAR_ORDER = "aa.display.extra.SYSBAR_ORDER"
+        val EXTRA_GPS_INDICATOR_ENABLED = "aa.display.extra.GPS_INDICATOR_ENABLED"
+        val EXTRA_GPS_CAR_ACTIVE = "aa.display.extra.GPS_CAR_ACTIVE"
         const val SCREEN_ACTION_SPLIT_TOGGLE = -1001
         const val SCREEN_ACTION_SPLIT_SWAP = -1002
     }

@@ -71,6 +71,7 @@
     <string name="pref_force_right_angle_title">画面の角を直角にする</string>
     <string name="pref_force_right_angle_summary">投影画面の角丸を無効化して直角にします</string>
     <string name="pref_display_ime_policy_title">キーボード（IME）の表示先</string>
+    <string name="pref_phone_display_night_mode_title">AA 接続時のスマホ画面のライト／ダーク設定</string>
     <string name="pref_voice_assist_shell_title">音声アシスタント用シェルコマンド</string>
     <string name="pref_voice_assist_shell_summary">アシスタントキー長押し時に実行する Root シェルコマンド。空欄の場合は Android Auto 標準のアシスタントを使用します。例: am start com.miui.voiceassist/com.xiaomi.voiceassistant.CTAAlertActivity</string>
 
@@ -147,6 +148,8 @@
     <string name="pref_car_gps_override_enabled_summary">車載器からの GPS・方位・車速で端末の位置情報を上書きします（途切れた場合は自動で自端末に戻ります）</string>
     <string name="pref_car_gps_override_mode_title">位置情報の上書き方式</string>
     <string name="pref_car_gps_stale_timeout_title">車載 GPS タイムアウト秒数（0 = 無効）</string>
+    <string name="pref_sysbar_gps_indicator_enabled_title">システムバーに GPS ソースアイコンを表示</string>
+    <string name="pref_sysbar_gps_indicator_enabled_summary">HOME ボタン列の上に車載 GPS／スマホ GPS の状態を色分けアイコンで表示します</string>
     <string name="pref_gps_debug_bar_enabled_title">GPS デバッグバーを表示</string>
     <string name="pref_gps_debug_bar_enabled_summary">車載器から取得した位置情報と自端末の位置情報を比較表示します</string>
     <string name="pref_gps_debug_bar_position_title">GPS デバッグバーの表示位置</string>
@@ -198,4 +201,7 @@
     <string name="pref_car_nav_accessibility_access_denied">未許可（タップしてユーザー補助設定を開きます）</string>
     <string name="nav_accessibility_service_description">仮想ディスプレイに表示されたナビ案内（方向・距離・道路名）を読み取り、車載メーターへ中継するために使用します。</string>
     <string name="toast_car_nav_need_accessibility">仮想画面のナビ案内を読み取るには「ユーザー補助」で AADisplayPlus を有効にしてください</string>
+    <string name="dialog_phone_nav_mask_bg_need_accessibility_title">ユーザー補助サービスが無効です</string>
+    <string name="dialog_phone_nav_mask_bg_need_accessibility_message">サブディスプレイの背景黒塗りつぶしを正しく機能させるには、ユーザー補助設定で「AADisplayPlus」を有効にする必要があります。ユーザー補助の設定画面を開きますか？</string>
+    <string name="dialog_open_accessibility_settings">設定を開く</string>
 </resources>

@@ -63,11 +63,16 @@ object AaUiHook: AaHook() {
     private var latestSplitEnabled: Boolean = false
     @Volatile
     private var latestSysbarOrder: SysbarButtonOrder? = null
+    @Volatile
+    private var latestGpsIndicatorEnabled: Boolean? = null
+    @Volatile
+    private var latestGpsCarActive: Boolean = false
 
     private class FacetBarRefs(
         val aaFacetBar: WeakReference<ConstraintLayout>,
         val hiddenOriginalBar: WeakReference<View>,
         val splitBtn: WeakReference<ImageView>,
+        val gpsIndicatorView: WeakReference<ImageView>,
         val buttonIds: Map<SysbarButton, Int>,
         val isBottomBar: Boolean,
         val density: Float,
@@ -288,13 +293,22 @@ object AaUiHook: AaHook() {
                 if (intent.hasExtra(AABroadcastConst.EXTRA_SYSBAR_ORDER)) {
                     latestSysbarOrder = SysbarButtonOrder.fromConfig(intent.getStringExtra(AABroadcastConst.EXTRA_SYSBAR_ORDER))
                 }
+                if (intent.hasExtra(AABroadcastConst.EXTRA_GPS_INDICATOR_ENABLED)) {
+                    latestGpsIndicatorEnabled = intent.getBooleanExtra(AABroadcastConst.EXTRA_GPS_INDICATOR_ENABLED, false)
+                }
+                if (intent.hasExtra(AABroadcastConst.EXTRA_GPS_CAR_ACTIVE)) {
+                    latestGpsCarActive = intent.getBooleanExtra(AABroadcastConst.EXTRA_GPS_CAR_ACTIVE, false)
+                }
                 val refs = facetBarRefs ?: return
                 val bar = refs.aaFacetBar.get() ?: return
                 val hiddenBar = refs.hiddenOriginalBar.get() ?: return
                 val splitBtn = refs.splitBtn.get() ?: return
+                val gpsIndicatorView = refs.gpsIndicatorView.get() ?: return
                 val active = latestSplitFeatureActive ?: false
                 val enabled = latestSplitEnabled
                 val order = latestSysbarOrder ?: SysbarButtonOrder.SPLIT_BACK_RECENT_HOME
+                val gpsEnabled = latestGpsIndicatorEnabled ?: false
+                val gpsCarActive = latestGpsCarActive
                 bar.post {
                     runCatching {
                         applySysbarButtonsConstraint(
@@ -302,11 +316,14 @@ object AaUiHook: AaHook() {
                             hiddenOriginalBar = hiddenBar,
                             buttonIds = refs.buttonIds,
                             splitBtn = splitBtn,
+                            gpsIndicatorView = gpsIndicatorView,
                             isBottomBar = refs.isBottomBar,
                             density = refs.density,
                             splitFeatureActive = active,
                             splitEnabled = enabled,
                             order = order,
+                            gpsIndicatorEnabled = gpsEnabled,
+                            gpsCarActive = gpsCarActive,
                         )
                     }.onFailure { e ->
                         log(tagName, "AaUiHook: live split UI sync failed", e)
@@ -333,14 +350,20 @@ object AaUiHook: AaHook() {
         hiddenOriginalBar: View,
         buttonIds: Map<SysbarButton, Int>,
         splitBtn: ImageView,
+        gpsIndicatorView: ImageView,
         isBottomBar: Boolean,
         density: Float,
         splitFeatureActive: Boolean,
         splitEnabled: Boolean,
         order: SysbarButtonOrder,
+        gpsIndicatorEnabled: Boolean,
+        gpsCarActive: Boolean,
     ) {
         splitBtn.setImageResource(
             if (splitEnabled) R.drawable.ic_sysbar_fullscreen else R.drawable.ic_sysbar_split
+        )
+        gpsIndicatorView.setImageResource(
+            if (gpsCarActive) R.drawable.ic_sysbar_gps_car else R.drawable.ic_sysbar_gps_phone
         )
         val orderedButtons = order.bottomToTopButtons(splitFeatureActive)
         val orderedIds = orderedButtons.mapNotNull { buttonIds[it] }
@@ -353,6 +376,13 @@ object AaUiHook: AaHook() {
             set.clear(id, ConstraintSet.END)
             set.setVisibility(id, if (id in orderedIds) View.VISIBLE else View.GONE)
         }
+        val gpsId = gpsIndicatorView.id
+        set.clear(gpsId, ConstraintSet.TOP)
+        set.clear(gpsId, ConstraintSet.BOTTOM)
+        set.clear(gpsId, ConstraintSet.START)
+        set.clear(gpsId, ConstraintSet.END)
+        val showGps = gpsIndicatorEnabled && orderedIds.isNotEmpty()
+        set.setVisibility(gpsId, if (showGps) View.VISIBLE else View.GONE)
         if (isBottomBar) {
             val edgePx = (20 * density).toInt()
             val gapLeft = ((if (orderedIds.size >= 4) 24 else 40) * density).toInt()
@@ -361,12 +391,24 @@ object AaUiHook: AaHook() {
                 set.connect(vId, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP, 0)
                 set.connect(vId, ConstraintSet.BOTTOM, ConstraintSet.PARENT_ID, ConstraintSet.BOTTOM, 0)
             }
+            if (showGps) {
+                val gpsGapPx = (20 * density).toInt()
+                set.connect(gpsId, ConstraintSet.START, orderedIds.last(), ConstraintSet.END, gpsGapPx)
+                set.connect(gpsId, ConstraintSet.TOP, ConstraintSet.PARENT_ID, ConstraintSet.TOP, 0)
+                set.connect(gpsId, ConstraintSet.BOTTOM, ConstraintSet.PARENT_ID, ConstraintSet.BOTTOM, 0)
+            }
         } else {
             val railGapPx = ((if (orderedIds.size >= 4) 10 else 16) * density).toInt()
             orderedIds.forEachIndexed { index, vId ->
                 set.connect(vId, ConstraintSet.BOTTOM, if (index == 0) ConstraintSet.PARENT_ID else orderedIds[index - 1], if (index == 0) ConstraintSet.BOTTOM else ConstraintSet.TOP, railGapPx)
                 set.connect(vId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END, 0)
                 set.connect(vId, ConstraintSet.START, ConstraintSet.PARENT_ID, ConstraintSet.START, 0)
+            }
+            if (showGps) {
+                val gpsGapPx = (20 * density).toInt()
+                set.connect(gpsId, ConstraintSet.BOTTOM, orderedIds.last(), ConstraintSet.TOP, gpsGapPx)
+                set.connect(gpsId, ConstraintSet.END, ConstraintSet.PARENT_ID, ConstraintSet.END, 0)
+                set.connect(gpsId, ConstraintSet.START, ConstraintSet.PARENT_ID, ConstraintSet.START, 0)
             }
         }
         set.applyTo(aaFacetBar)
@@ -654,6 +696,7 @@ object AaUiHook: AaHook() {
             }
             val initSplitActive = latestSplitFeatureActive ?: AADisplayConfig.PseudoSplitScreenEnabled.get(config)
             val initOrder = latestSysbarOrder ?: SysbarButtonOrder.fromConfig(AADisplayConfig.SysbarButtonOrder.get(config))
+            val initGpsIndicatorEnabled = latestGpsIndicatorEnabled ?: AADisplayConfig.SysbarGpsIndicatorEnabled.get(config)
             val createBtnView: (resId: Int, block: View.() -> Unit) -> ImageView = { resId, block ->
                 ImageView(ctx).apply {
                     id = View.generateViewId()
@@ -728,6 +771,13 @@ object AaUiHook: AaHook() {
                 SysbarButton.BACK to backBtn.id,
                 SysbarButton.SPLIT to splitBtn.id,
             )
+            val gpsIndicatorView = createBtnView(
+                if (latestGpsCarActive) R.drawable.ic_sysbar_gps_car else R.drawable.ic_sysbar_gps_phone
+            ) {
+                isClickable = false
+                isFocusable = false
+                setPadding(0, 5, 0, 5)
+            }
             val movedTopIds = ArrayList<Int>()
             topIds.forEach { vId ->
                 val view = resultViewGroup.findViewById<View>(vId) ?: run {
@@ -819,16 +869,20 @@ object AaUiHook: AaHook() {
                 hiddenOriginalBar = resultViewGroup,
                 buttonIds = buttonMap,
                 splitBtn = splitBtn,
+                gpsIndicatorView = gpsIndicatorView,
                 isBottomBar = bottomBarMode,
                 density = density,
                 splitFeatureActive = initSplitActive,
                 splitEnabled = latestSplitEnabled,
                 order = initOrder,
+                gpsIndicatorEnabled = initGpsIndicatorEnabled,
+                gpsCarActive = latestGpsCarActive,
             )
             facetBarRefs = FacetBarRefs(
                 aaFacetBar = WeakReference(aaFacetBar),
                 hiddenOriginalBar = WeakReference(resultViewGroup),
                 splitBtn = WeakReference(splitBtn),
+                gpsIndicatorView = WeakReference(gpsIndicatorView),
                 buttonIds = buttonMap,
                 isBottomBar = bottomBarMode,
                 density = density,

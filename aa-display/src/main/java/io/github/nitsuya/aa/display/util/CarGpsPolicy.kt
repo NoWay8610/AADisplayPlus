@@ -49,6 +49,9 @@ object CarGpsPolicy {
         return seconds.coerceAtMost(MAX_STALE_TIMEOUT_SEC) * 1_000L
     }
 
+    fun isCarGpsSourceActive(overrideEnabled: Boolean, statusActive: Boolean): Boolean =
+        overrideEnabled && statusActive
+
     fun isFresh(
         lastUpdateElapsedMs: Long?,
         nowElapsedMs: Long,

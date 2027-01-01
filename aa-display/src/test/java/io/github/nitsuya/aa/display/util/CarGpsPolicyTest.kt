@@ -9,6 +9,14 @@ import org.junit.Test
 class CarGpsPolicyTest {
 
     @Test
+    fun checksCarGpsSourceActive() {
+        assertTrue(CarGpsPolicy.isCarGpsSourceActive(overrideEnabled = true, statusActive = true))
+        assertFalse(CarGpsPolicy.isCarGpsSourceActive(overrideEnabled = true, statusActive = false))
+        assertFalse(CarGpsPolicy.isCarGpsSourceActive(overrideEnabled = false, statusActive = true))
+        assertFalse(CarGpsPolicy.isCarGpsSourceActive(overrideEnabled = false, statusActive = false))
+    }
+
+    @Test
     fun checksFreshnessWithinTimeout() {
         assertFalse(CarGpsPolicy.isFresh(null, 10_000L))
         assertTrue(CarGpsPolicy.isFresh(5_000L, 10_000L))

@@ -1,0 +1,52 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="38dp"
+    android:height="38dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Upper-right tilted GPS satellite -->
+    <path
+        android:fillColor="#4FC3F7"
+        android:pathData="M12.2,3.4 L14.4,1.2 L16.9,3.7 L14.7,5.9 Z" />
+    <path
+        android:fillColor="#4FC3F7"
+        android:pathData="M15.4,6.4 L17.6,4.2 L19.8,6.4 L17.6,8.6 Z" />
+    <path
+        android:fillColor="#4FC3F7"
+        android:pathData="M18.1,9.3 L20.3,7.1 L22.8,9.6 L20.6,11.8 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4FC3F7"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M14.5,3.5 L20.5,9.5" />
+
+    <!-- Downward-left GPS signal arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4FC3F7"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:pathData="M13.4,7.8 A2.4,2.4 0 0,0 15.8,10.2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#4FC3F7"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:pathData="M11.6,7.8 A4.2,4.2 0 0,0 15.8,12.0" />
+
+    <!-- Lower-left bold side-view car silhouette with window cutout -->
+    <path
+        android:fillColor="#4FC3F7"
+        android:fillType="evenOdd"
+        android:pathData="M1.4,18.2 C1.4,17.2 2.0,16.5 3.1,16.4 L4.3,16.2 L5.9,14.2 C6.2,13.9 6.6,13.8 7.1,13.8 L10.6,13.8 C11.1,13.8 11.6,14.0 12.0,14.3 L13.4,16.1 L15.6,16.4 C16.6,16.6 17.2,17.2 17.2,18.1 L17.2,19.4 C17.2,19.6 17.0,19.8 16.7,19.8 L15.7,19.8 A1.9,1.9 0 0,0 11.9,19.8 L6.7,19.8 A1.9,1.9 0 0,0 2.9,19.8 L1.9,19.8 C1.6,19.8 1.4,19.6 1.4,19.4 Z M4.8,16.5 L6.4,14.8 L10.2,14.8 L12.0,16.5 Z" />
+
+    <!-- Wheels with hub cutouts -->
+    <path
+        android:fillColor="#4FC3F7"
+        android:fillType="evenOdd"
+        android:pathData="M4.8,18.1 A1.8,1.8 0 1,0 4.8,21.7 A1.8,1.8 0 1,0 4.8,18.1 Z M4.8,19.2 A0.7,0.7 0 1,0 4.8,20.6 A0.7,0.7 0 1,0 4.8,19.2 Z" />
+    <path
+        android:fillColor="#4FC3F7"
+        android:fillType="evenOdd"
+        android:pathData="M13.8,18.1 A1.8,1.8 0 1,0 13.8,21.7 A1.8,1.8 0 1,0 13.8,18.1 Z M13.8,19.2 A0.7,0.7 0 1,0 13.8,20.6 A0.7,0.7 0 1,0 13.8,19.2 Z" />
+</vector>

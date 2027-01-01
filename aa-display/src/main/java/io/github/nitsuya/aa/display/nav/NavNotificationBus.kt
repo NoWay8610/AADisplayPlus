@@ -37,7 +37,29 @@ object NavNotificationBus {
     @Volatile
     var lastVisualDiag: String = "-"
 
+    @Volatile
+    var suppressPhoneImeOverlayUntilElapsedMs: Long = 0L
+
     private val listeners = CopyOnWriteArraySet<Listener>()
+
+    fun extendPhoneImeOverlaySuppression(nowElapsedMs: Long, durationMs: Long) {
+        val target = nowElapsedMs + durationMs.coerceAtLeast(0L)
+        if (target > suppressPhoneImeOverlayUntilElapsedMs) {
+            suppressPhoneImeOverlayUntilElapsedMs = target
+        }
+    }
+
+    fun setPhoneImeOverlaySuppression(nowElapsedMs: Long, durationMs: Long) {
+        suppressPhoneImeOverlayUntilElapsedMs = nowElapsedMs + durationMs.coerceAtLeast(0L)
+    }
+
+    fun clearPhoneImeOverlaySuppression() {
+        suppressPhoneImeOverlayUntilElapsedMs = 0L
+    }
+
+    fun isPhoneImeOverlaySuppressed(nowElapsedMs: Long): Boolean {
+        return nowElapsedMs < suppressPhoneImeOverlayUntilElapsedMs
+    }
 
     fun isActive(): Boolean = relayEnabled || captureEnabled
 

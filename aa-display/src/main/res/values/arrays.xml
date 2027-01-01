@@ -112,4 +112,18 @@
         <item>cancel_only</item>
         <item>return_to_current_location</item>
     </string-array>
+
+    <string-array name="phone_display_night_mode_keys">
+        <item>Follow phone system (Recommended)</item>
+        <item>Follow Android Auto</item>
+        <item>Force Light</item>
+        <item>Force Dark</item>
+    </string-array>
+
+    <string-array name="phone_display_night_mode_values">
+        <item>follow_phone</item>
+        <item>default</item>
+        <item>light</item>
+        <item>dark</item>
+    </string-array>
 </resources>

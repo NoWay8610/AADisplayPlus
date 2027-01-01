@@ -1,0 +1,42 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="38dp"
+    android:height="38dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Upper-right tilted GPS satellite -->
+    <path
+        android:fillColor="#FFB74D"
+        android:pathData="M12.2,3.4 L14.4,1.2 L16.9,3.7 L14.7,5.9 Z" />
+    <path
+        android:fillColor="#FFB74D"
+        android:pathData="M15.4,6.4 L17.6,4.2 L19.8,6.4 L17.6,8.6 Z" />
+    <path
+        android:fillColor="#FFB74D"
+        android:pathData="M18.1,9.3 L20.3,7.1 L22.8,9.6 L20.6,11.8 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFB74D"
+        android:strokeWidth="1.2"
+        android:strokeLineCap="round"
+        android:pathData="M14.5,3.5 L20.5,9.5" />
+
+    <!-- Downward-left GPS signal arcs -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFB74D"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:pathData="M13.4,7.8 A2.4,2.4 0 0,0 15.8,10.2" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFB74D"
+        android:strokeWidth="1.4"
+        android:strokeLineCap="round"
+        android:pathData="M11.6,7.8 A4.2,4.2 0 0,0 15.8,12.0" />
+
+    <!-- Lower-left bold smartphone silhouette with screen and home button cutouts -->
+    <path
+        android:fillColor="#FFB74D"
+        android:fillType="evenOdd"
+        android:pathData="M3.6,9.4 L9.2,9.4 C10.0,9.4 10.6,10.0 10.6,10.8 L10.6,20.8 C10.6,21.6 10.0,22.2 9.2,22.2 L3.6,22.2 C2.8,22.2 2.2,21.6 2.2,20.8 L2.2,10.8 C2.2,10.0 2.8,9.4 3.6,9.4 Z M3.3,11.0 L9.5,11.0 L9.5,19.8 L3.3,19.8 Z M6.4,20.45 A0.55,0.55 0 1,0 6.4,21.55 A0.55,0.55 0 1,0 6.4,20.45 Z" />
+</vector>

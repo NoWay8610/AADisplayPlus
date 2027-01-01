@@ -72,6 +72,15 @@
             app:iconSpaceReserved="false"/>
 
         <ListPreference
+            app:key="PhoneDisplayNightMode"
+            app:defaultValue="follow_phone"
+            app:title="@string/pref_phone_display_night_mode_title"
+            app:entries="@array/phone_display_night_mode_keys"
+            app:entryValues="@array/phone_display_night_mode_values"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false"/>
+
+        <ListPreference
             app:key="SysbarButtonOrder"
             app:defaultValue="split_back_recent_home"
             app:title="@string/pref_sysbar_button_order_title"
@@ -257,6 +266,13 @@
             app:title="@string/pref_car_gps_stale_timeout_title"
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false" />
+
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="false"
+            app:key="SysbarGpsIndicatorEnabled"
+            app:title="@string/pref_sysbar_gps_indicator_enabled_title"
+            app:summary="@string/pref_sysbar_gps_indicator_enabled_summary"
+            app:iconSpaceReserved="false"/>
 
         <rikka.material.preference.MaterialSwitchPreference
             app:defaultValue="false"

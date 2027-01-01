@@ -1,5 +1,7 @@
 package io.github.duzhaokun123.template.bases
 
+import android.app.UiModeManager
+import android.content.Context
 import android.os.Bundle
 import android.view.MenuItem
 import android.view.View
@@ -10,6 +12,7 @@ import androidx.annotation.CallSuper
 import androidx.annotation.StringRes
 import androidx.annotation.StyleRes
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.app.AppCompatDelegate
 import androidx.coordinatorlayout.widget.CoordinatorLayout
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowCompat
@@ -21,6 +24,9 @@ import androidx.lifecycle.ViewModel
 import androidx.viewbinding.ViewBinding
 import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.ActivityBaseRoot2Binding
+import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.PhoneDisplayNightMode
+import io.github.nitsuya.aa.display.util.PhoneDisplayNightModePolicy
 import io.github.nitsuya.template.bases.TipUtil
 import io.github.nitsuya.template.bases.maxSystemBarsDisplayCutout
 import net.matsudamper.viewbindingutil.ViewBindingUtil
@@ -52,6 +58,7 @@ abstract class BaseActivity<BaseBinding : ViewBinding>(
 
     override fun onCreate(savedInstanceState: Bundle?) {
         isFirstCreate = savedInstanceState == null
+        applyPhoneDisplayNightMode()
         setTheme(themeId)
         super.onCreate(savedInstanceState)
 
@@ -89,6 +96,20 @@ abstract class BaseActivity<BaseBinding : ViewBinding>(
 
         TipUtil.registerCoordinatorLayout(this, registerCoordinatorLayout())
         windowInsetsCompatModel.windowInsetsCompat.observe(this, ::onApplyWindowInsetsCompat)
+    }
+
+    private fun applyPhoneDisplayNightMode() {
+        runCatching {
+            val prefs = getSharedPreferences(AADisplayConfig.ConfigName, Context.MODE_PRIVATE)
+            val mode = PhoneDisplayNightMode.fromConfig(AADisplayConfig.PhoneDisplayNightMode.get(prefs))
+            val systemUiNightMode = runCatching {
+                getSystemService(UiModeManager::class.java)?.nightMode
+            }.getOrNull()
+            val localNightMode = PhoneDisplayNightModePolicy.resolveAppCompatLocalNightMode(mode, systemUiNightMode)
+            if (localNightMode != AppCompatDelegate.MODE_NIGHT_UNSPECIFIED) {
+                delegate.localNightMode = localNightMode
+            }
+        }
     }
 
     override fun onDestroy() {

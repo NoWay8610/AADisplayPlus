@@ -6,10 +6,13 @@ import android.content.pm.IPackageManager
 import android.content.res.Configuration
 import android.os.Build
 import android.os.IBinder
+import android.provider.Settings
 import android.view.Display
 import io.github.nitsuya.aa.display.CoreApi
 import io.github.nitsuya.aa.display.IsSystemEnv
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.PhoneDisplayNightMode
+import io.github.nitsuya.aa.display.util.PhoneDisplayNightModePolicy
 import io.github.nitsuya.aa.display.util.PowerPressAction
 import io.github.nitsuya.aa.display.util.PowerPressPolicy
 import io.github.nitsuya.aa.display.util.ProjectionCompatibility
@@ -49,6 +52,8 @@ object AndroidHook : BaseHook() {
         hookActivityManagerService(ctx)
         hookDisplayLaunchPermission(ctx)
         hookDisplayGroupIsolation(ctx)
+        hookPhoneDisplayNightMode(ctx)
+        Power.install(ctx)
         CarLocationHook.init(ctx)
     }
 
@@ -189,8 +194,90 @@ object AndroidHook : BaseHook() {
         }
     }
 
+    private fun hookPhoneDisplayNightMode(ctx: XposedRuntimeContext) {
+        val displayContentClassName = "com.android.server.wm.DisplayContent"
+        runCatching {
+            val displayContentClass = ctx.loadClass(displayContentClassName)
+            val getDisplayId = ctx.findMethod(displayContentClass, findSuper = true) {
+                name == "getDisplayId" && parameterCount == 0 && returnType == Integer.TYPE
+            }
+            val method = ctx.findAllMethods(displayContentClass, findSuper = false) {
+                name == "onConfigurationChanged" &&
+                    parameterCount == 1 &&
+                    parameterTypes[0] == Configuration::class.java
+            }.firstOrNull() ?: ctx.findAllMethods(displayContentClass, findSuper = true) {
+                name == "onConfigurationChanged" &&
+                    parameterCount == 1 &&
+                    parameterTypes[0] == Configuration::class.java
+            }.firstOrNull()
+                ?: error("missing DisplayContent.onConfigurationChanged(Configuration)")
+
+            var lastNonCarNightBits: Int? = null
+            ctx.hookBefore(method) { param ->
+                val displayContent = param.thisObject ?: return@hookBefore
+                if (displayContent.javaClass.name != displayContentClassName) return@hookBefore
+                val displayId = runCatching { getDisplayId.invoke(displayContent) as? Int }.getOrNull()
+                    ?: return@hookBefore
+                if (displayId != Display.DEFAULT_DISPLAY) return@hookBefore
+                val incoming = param.args.getOrNull(0) as? Configuration ?: return@hookBefore
+
+                val projectionActive = PhoneDisplayNightModePolicy.shouldInterceptDisplayZeroNightMode(
+                    uiMode = incoming.uiMode,
+                    hasActiveProjectionDisplay = CoreManagerService.getDisplayIds().isNotEmpty(),
+                )
+                if (!projectionActive) {
+                    PhoneDisplayNightModePolicy.extractValidNightBits(incoming.uiMode)?.let {
+                        lastNonCarNightBits = it
+                    }
+                    return@hookBefore
+                }
+
+                val mode = PhoneDisplayNightMode.fromConfig(
+                    AADisplayConfig.PhoneDisplayNightMode.get(CoreManagerService.config),
+                )
+                if (mode == PhoneDisplayNightMode.DEFAULT) return@hookBefore
+
+                val settingsNightMode = if (mode == PhoneDisplayNightMode.FOLLOW_PHONE && lastNonCarNightBits == null) {
+                    runCatching {
+                        Settings.Secure.getInt(CoreManagerService.systemContext.contentResolver, "ui_night_mode", -1)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                val targetBits = PhoneDisplayNightModePolicy.resolveTargetNightBits(
+                    mode = mode,
+                    lastNonCarNightBits = lastNonCarNightBits,
+                    settingsUiNightMode = settingsNightMode,
+                )
+                val newUiMode = PhoneDisplayNightModePolicy.applyNightBitsIfChanged(incoming.uiMode, targetBits)
+                    ?: return@hookBefore
+
+                val adjusted = Configuration(incoming)
+                adjusted.uiMode = newUiMode
+                param.args[0] = adjusted
+                log(
+                    tagName,
+                    "phoneDisplayNightMode: Display 0 uiMode 0x${incoming.uiMode.toString(16)} -> 0x${newUiMode.toString(16)} (mode=${mode.configValue})",
+                )
+            }
+            log(tagName, "phone display night mode hook installed: ${method.declaringClass.simpleName}.${method.name}")
+        }.onFailure {
+            log(tagName, "phone display night mode hook disabled", it)
+        }
+    }
+
     object Power {
+        private val hookLock = Any()
+
+        @Volatile
         private var hookPower: ManagedHookHandle? = null
+
+        @Volatile
+        private var active: Boolean = false
+
+        fun isHooked(): Boolean = hookPower != null
+
+        fun isActive(): Boolean = active
 
         private fun resolveBeganFromNonInteractive(pwm: Any?): Boolean {
             val fromDetector = runCatching {
@@ -200,47 +287,66 @@ object AndroidHook : BaseHook() {
             return fromDetector ?: !runCatching { Instances.powerManager.isInteractive }.getOrDefault(true)
         }
 
-        fun hook() {
-            unHook()
-            val ctx = runtimeContext
-            if (!IsSystemEnv || ctx == null) return
-            hookPower = runCatching {
-                val methods = ctx.findAllMethods("com.android.server.policy.PhoneWindowManager") {
-                    name == "powerPress" && parameterCount >= 2
+        fun install(ctx: XposedRuntimeContext? = runtimeContext): Boolean {
+            synchronized(hookLock) {
+                if (hookPower != null) return true
+                if (!IsSystemEnv || ctx == null) {
+                    log(tagName, "Power.install skipped: isSystemEnv=$IsSystemEnv, ctxPresent=${ctx != null}")
+                    return false
                 }
-                log(tagName, "Found ${methods.size} powerPress methods")
-                val method = methods.firstOrNull { it.parameterCount == 3 }
-                    ?: methods.firstOrNull()
-                    ?: throw NoSuchMethodException("No powerPress method found in PhoneWindowManager")
-                log(tagName, "Hooking powerPress: params=${method.parameterTypes.map { it.simpleName }}")
-                ctx.hookBefore(method) { param ->
-                    val event = PowerPressPolicy.parsePowerPressArgs(param.args.toTypedArray()) {
-                        resolveBeganFromNonInteractive(param.thisObject)
+                hookPower = runCatching {
+                    val methods = ctx.findAllMethods("com.android.server.policy.PhoneWindowManager") {
+                        name == "powerPress" && parameterCount >= 2
                     }
-                    log(tagName, "powerPress intercepted: count=${event.count}, displayId=${event.displayId}, beganFromNonInteractive=${event.beganFromNonInteractive}")
-                    when (PowerPressPolicy.decideAction(event)) {
-                        PowerPressAction.PASS_THROUGH -> Unit
-                        PowerPressAction.ENSURE_DISPLAY_ON_AND_PASS_THROUGH -> {
-                            CoreManagerService.setDisplayPowerSync(true)
+                    log(tagName, "Found ${methods.size} powerPress methods")
+                    val method = methods.firstOrNull { it.parameterCount == 3 }
+                        ?: methods.firstOrNull()
+                        ?: throw NoSuchMethodException("No powerPress method found in PhoneWindowManager")
+                    log(tagName, "Hooking powerPress permanently: params=${method.parameterTypes.map { it.simpleName }}")
+                    ctx.hookBefore(method) { param ->
+                        if (!active) return@hookBefore
+                        val event = PowerPressPolicy.parsePowerPressArgs(param.args.toTypedArray()) {
+                            resolveBeganFromNonInteractive(param.thisObject)
                         }
-                        PowerPressAction.TOGGLE_AND_CONSUME_IF_SUCCEEDED -> {
-                            val success = CoreManagerService.toggleDisplayPowerSync()
-                            if (success) {
-                                param.returnEarly(null)
-                            } else {
-                                log(tagName, "Display power off failed, falling through to system default")
+                        log(tagName, "powerPress intercepted: count=${event.count}, displayId=${event.displayId}, beganFromNonInteractive=${event.beganFromNonInteractive}")
+                        when (PowerPressPolicy.decideAction(event)) {
+                            PowerPressAction.PASS_THROUGH -> Unit
+                            PowerPressAction.ENSURE_DISPLAY_ON_AND_PASS_THROUGH -> {
+                                CoreManagerService.setDisplayPowerSync(true)
+                            }
+                            PowerPressAction.TOGGLE_AND_CONSUME_IF_SUCCEEDED -> {
+                                val success = CoreManagerService.toggleDisplayPowerSync()
+                                if (success) {
+                                    param.returnEarly(null)
+                                } else {
+                                    log(tagName, "Display power off failed, falling through to system default")
+                                }
                             }
                         }
                     }
-                }
-            }.onFailure {
-                log(tagName, "Power PhoneWindowManager.powerPress", it)
-            }.getOrNull()
+                }.onFailure {
+                    log(tagName, "Power PhoneWindowManager.powerPress install failed", it)
+                }.getOrNull()
+                return hookPower != null
+            }
         }
 
+        fun ensureHooked(): Boolean = install(runtimeContext)
+
+        fun setActive(enabled: Boolean): Boolean {
+            active = enabled
+            if (enabled && !isHooked()) {
+                val recovered = ensureHooked()
+                log(tagName, "Power.setActive(true): recovery attempted, hooked=$recovered")
+                return recovered
+            }
+            return isHooked()
+        }
+
+        fun hook(): Boolean = setActive(true)
+
         fun unHook() {
-            hookPower?.unhook()
-            hookPower = null
+            setActive(false)
         }
     }
 
