@@ -80,6 +80,13 @@
             app:useSimpleSummaryProvider="true"
             app:iconSpaceReserved="false"/>
 
+        <rikka.material.preference.MaterialSwitchPreference
+            app:defaultValue="true"
+            app:key="ShowFloatingController"
+            app:title="@string/pref_show_floating_controller_title"
+            app:summary="@string/pref_show_floating_controller_summary"
+            app:iconSpaceReserved="false"/>
+
         <ListPreference
             app:key="SysbarButtonOrder"
             app:defaultValue="split_back_recent_home"

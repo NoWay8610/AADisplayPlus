@@ -202,6 +202,11 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                 true
             }
 
+            findPreference<Preference>(AADisplayConfig.ShowFloatingController.key)?.setOnPreferenceChangeListener { _, newValue ->
+                runIO { CoreApi.setShowFloatingController(newValue == true) }
+                true
+            }
+
             // Export log button
             findPreference<Preference>("ExportDiagnosticLog")?.setOnPreferenceClickListener {
                 if (!AADisplayLogger.enabled) {
@@ -528,6 +533,14 @@ class SettingsActivity : BaseActivity<ActivitySettingsBinding>(ActivitySettingsB
                     allowBuiltinLauncher = allowBuiltinLauncher,
                 ) { selectedPackage ->
                     prefs?.edit()?.putString(key, selectedPackage)?.apply()
+                    if (key == AADisplayConfig.LauncherPackage.key || key == AADisplayConfig.HomePackage.key) {
+                        runIO {
+                            CoreApi.syncLauncherConfig(
+                                AADisplayConfig.LauncherPackage.get(prefs),
+                                AADisplayConfig.HomePackage.get(prefs),
+                            )
+                        }
+                    }
                     applyDisplay(selectedPackage)
                     onChanged?.invoke()
                 }

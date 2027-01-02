@@ -42,6 +42,9 @@ import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.AcquiredResource
 import io.github.nitsuya.aa.display.util.BlackoutBacklightPolicy
 import io.github.nitsuya.aa.display.util.BlackoutMode
+import io.github.nitsuya.aa.display.util.ControllerPanelState
+import io.github.nitsuya.aa.display.util.ControllerPosition
+import io.github.nitsuya.aa.display.util.ControllerPositionPolicy
 import io.github.nitsuya.aa.display.util.PhoneDisplayPriorState
 import io.github.nitsuya.aa.display.util.PhoneNavSubDisplayFitMode
 import io.github.nitsuya.aa.display.util.PhoneNavSubDisplayPolicy
@@ -73,6 +76,11 @@ class DisplayWindow(
     companion object {
         private const val TAG = "AADisplay_DisplayWindow"
         private const val DOUBLE_TAP_COOLDOWN_MS = 1_000L
+        private const val SETTINGS_KEY_CONTROLLER_POS = "aadisplayplus_controller_pos"
+        @Volatile
+        private var sSavedControllerPos: ControllerPosition? = null
+        @Volatile
+        private var sControllerPosLoaded: Boolean = false
         const val AA_DISCONNECT_DELAY_EXIT_TYPE = 1
         const val AA_DISCONNECT_SUSPEND_TYPE = 2
     }
@@ -155,6 +163,10 @@ class DisplayWindow(
 
     private var mScreenOffReplaceLockScreen = AADisplayConfig.ScreenOffReplaceLockScreen.get(CoreManagerService.config)
     private var mBlackOverlayFallback = AADisplayConfig.ScreenOffBlackOverlayFallback.get(CoreManagerService.config)
+    private var mShowFloatingController = CoreManagerService.resolveShowFloatingController(CoreManagerService.config)
+    @Volatile
+    private var mRemainingDestroySec: Int = -1
+    private var mPendingDestroySucceed: (() -> Unit)? = null
     private val mDelayDestroyTime = AADisplayConfig.DelayDestroyTime.get(CoreManagerService.config).let { value ->
         if (value < 0) 0 else value
     }
@@ -291,6 +303,7 @@ class DisplayWindow(
             }
             tvDestroyTime.setOnClickListener {
                 mDestroyJob?.cancel()
+                mRemainingDestroySec = -1
                 tvDestroyTime.visibility = View.GONE
                 ibExitDisplay.visibility = View.VISIBLE
             }
@@ -417,7 +430,42 @@ class DisplayWindow(
         showController()
     }
 
+    private fun loadSavedControllerPosition(): ControllerPosition? {
+        if (!sControllerPosLoaded) {
+            val raw = runCatching {
+                Settings.Secure.getString(mContext.contentResolver, SETTINGS_KEY_CONTROLLER_POS)
+            }.getOrNull()
+            sSavedControllerPos = ControllerPositionPolicy.parse(raw)
+            sControllerPosLoaded = true
+        }
+        return sSavedControllerPos
+    }
+
+    private fun saveControllerPosition(pos: ControllerPosition) {
+        if (sSavedControllerPos == pos) return
+        sSavedControllerPos = pos
+        sControllerPosLoaded = true
+        runIO {
+            runCatching {
+                Settings.Secure.putString(
+                    mContext.contentResolver,
+                    SETTINGS_KEY_CONTROLLER_POS,
+                    ControllerPositionPolicy.serialize(pos),
+                )
+            }.onFailure { log(TAG, "failed to persist controller position", it) }
+        }
+    }
+
     private fun initLayoutParams() {
+        val savedPos = loadSavedControllerPosition()
+        val dm = mContext.resources.displayMetrics
+        val (initX, initY) = ControllerPositionPolicy.resolveLayoutXY(
+            pos = savedPos,
+            viewWidth = 0,
+            viewHeight = 0,
+            displayWidth = dm.widthPixels,
+            displayHeight = dm.heightPixels,
+        )
         mControllerLayoutParams = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -429,8 +477,8 @@ class DisplayWindow(
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.START or Gravity.TOP
-            x = 0
-            y = 0
+            x = initX
+            y = initY
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
 
@@ -474,13 +522,19 @@ class DisplayWindow(
         val latestConfig = CoreManagerService.reloadConfig()
         mScreenOffReplaceLockScreen = AADisplayConfig.ScreenOffReplaceLockScreen.get(latestConfig)
         mBlackOverlayFallback = AADisplayConfig.ScreenOffBlackOverlayFallback.get(latestConfig)
+        mShowFloatingController = CoreManagerService.resolveShowFloatingController(latestConfig)
     }
 
     suspend fun onResume(width: Int, height: Int){
         mDisplayWidth = width
         mDisplayHeight = height
         mIsDestroyed = false
+        mRemainingDestroySec = -1
+        mPendingDestroySucceed = null
         refreshScreenOffConfig()
+        if (!mShowFloatingController) {
+            hideController()
+        }
         interactiveMonitor.init()
         mDestroyJob?.cancelAndJoin()
         updateDipslaySize()
@@ -514,13 +568,18 @@ class DisplayWindow(
             onDestroySucceed()
             return
         }
+        mPendingDestroySucceed = onDestroySucceed
         mControllerBinding?.apply {
             ibDisconnectType.visibility = View.GONE
             ibExitDisplay.setOnClickListener {
+                val callback = mPendingDestroySucceed
+                mPendingDestroySucceed = null
+                mRemainingDestroySec = -1
                 close()
-                onDestroySucceed()
+                callback?.invoke()
             }
             if(mAaDisconnectType == AA_DISCONNECT_SUSPEND_TYPE){
+                mRemainingDestroySec = -1
                 tvDestroyTime.visibility = View.GONE
                 ibExitDisplay.visibility = View.VISIBLE
             } else {
@@ -530,16 +589,21 @@ class DisplayWindow(
                         delay(1000)
                     }
                 }.onStart {
+                    mRemainingDestroySec = mDelayDestroyTime
                     ibExitDisplay.visibility = View.GONE
                     tvDestroyTime.visibility = View.VISIBLE
                 }.onEach {
+                    mRemainingDestroySec = it
                     if(mControllerStatus){
                         tvDestroyTime.text = "${it}S"
                     }
                 }.onCompletion {
                     if(it == null){
+                        val callback = mPendingDestroySucceed
+                        mPendingDestroySucceed = null
+                        mRemainingDestroySec = -1
                         close()
-                        onDestroySucceed()
+                        callback?.invoke()
                     }
                 }.launchIn(CoroutineScope(Dispatchers.Main))
             }
@@ -1491,7 +1555,89 @@ class DisplayWindow(
         return false
     }
 
+    fun setShowFloatingController(show: Boolean) {
+        runMain {
+            mShowFloatingController = show
+            if (!show) {
+                hideController()
+            } else if (!mMirrorStatus && !mControllerStatus) {
+                showController()
+            }
+        }
+    }
+
+    fun getControllerState(): IntArray {
+        return ControllerPositionPolicy.encodeControllerState(
+            ControllerPanelState(
+                displayActive = true,
+                connected = !mIsDestroyed,
+                disconnectType = mAaDisconnectType,
+                remainingDestroySec = mRemainingDestroySec,
+                screenOffEnabled = mScreenOffReplaceLockScreen,
+                delayDestroyEnabled = mDelayDestroyTime > 0,
+                mirrorVisible = mMirrorStatus,
+            )
+        )
+    }
+
+    fun performControllerAction(action: Int): Boolean {
+        return when (action) {
+            ControllerPositionPolicy.ACTION_EXTINGUISH -> {
+                runIO { toggleDisplayPower(false) }
+                true
+            }
+            ControllerPositionPolicy.ACTION_TOGGLE_DISCONNECT_TYPE -> {
+                runMain {
+                    if (mDelayDestroyTime > 0) {
+                        mAaDisconnectType = if (mAaDisconnectType == AA_DISCONNECT_DELAY_EXIT_TYPE) {
+                            mControllerBinding?.ibDisconnectType?.setImageResource(R.drawable.ic_motion_photos_pause_24)
+                            AA_DISCONNECT_SUSPEND_TYPE
+                        } else {
+                            mControllerBinding?.ibDisconnectType?.setImageResource(R.drawable.ic_motion_photos_auto_24)
+                            AA_DISCONNECT_DELAY_EXIT_TYPE
+                        }
+                    }
+                }
+                true
+            }
+            ControllerPositionPolicy.ACTION_CANCEL_DESTROY_TIMER -> {
+                runMain {
+                    mDestroyJob?.cancel()
+                    mRemainingDestroySec = -1
+                    mControllerBinding?.apply {
+                        tvDestroyTime.visibility = View.GONE
+                        ibExitDisplay.visibility = View.VISIBLE
+                    }
+                }
+                true
+            }
+            ControllerPositionPolicy.ACTION_EXIT_DISPLAY -> {
+                runMain {
+                    mDestroyJob?.cancel()
+                    mRemainingDestroySec = -1
+                    val callback = mPendingDestroySucceed
+                    mPendingDestroySucceed = null
+                    close()
+                    callback?.invoke()
+                }
+                true
+            }
+            ControllerPositionPolicy.ACTION_SHOW_MIRROR -> {
+                runMain {
+                    hideController()
+                    showMirror()
+                }
+                true
+            }
+            else -> false
+        }
+    }
+
     private fun showController(){
+        if (!mShowFloatingController) {
+            hideController()
+            return
+        }
         if(mMirrorStatus){
             hideMirror()
         }
@@ -1500,6 +1646,25 @@ class DisplayWindow(
             runCatching {
                 mOverlayWindowManager.addView(root, mControllerLayoutParams)
                 mControllerStatus = true
+                root.post {
+                    val savedPos = sSavedControllerPos ?: return@post
+                    if (!mControllerStatus || root.width <= 0 || root.height <= 0) return@post
+                    val dm = mContext.resources.displayMetrics
+                    val (resolvedX, resolvedY) = ControllerPositionPolicy.resolveLayoutXY(
+                        pos = savedPos,
+                        viewWidth = root.width,
+                        viewHeight = root.height,
+                        displayWidth = dm.widthPixels,
+                        displayHeight = dm.heightPixels,
+                    )
+                    if (mControllerLayoutParams.x != resolvedX || mControllerLayoutParams.y != resolvedY) {
+                        mControllerLayoutParams.x = resolvedX
+                        mControllerLayoutParams.y = resolvedY
+                        runCatching {
+                            mOverlayWindowManager.updateViewLayout(root, mControllerLayoutParams)
+                        }.onFailure { log(TAG, "failed to realign controller position", it) }
+                    }
+                }
             }.onFailure { log(TAG, "auxiliary controller view unavailable", it) }
             mChangeAlphaCountDownTimer.start()
         }
@@ -1572,6 +1737,8 @@ class DisplayWindow(
 
     private fun close() {
         mChangeAlphaCountDownTimer.cancel()
+        mRemainingDestroySec = -1
+        mPendingDestroySucceed = null
         mImePriorState = null
         mImeHidNavSubDisplay = false
         removeImeBackdropOverlay()
@@ -1637,18 +1804,29 @@ class DisplayWindow(
                 }
                 MotionEvent.ACTION_UP -> {
                     isDrag = v.getTag(R.id.is_drag) as Boolean
+                    val dm = mContext.resources.displayMetrics
+                    val snapped = ControllerPositionPolicy.computeSnappedPosition(
+                        rawX = event.rawX,
+                        currentY = mControllerLayoutParams.y,
+                        viewWidth = root.measuredWidth,
+                        viewHeight = root.measuredHeight,
+                        displayWidth = dm.widthPixels,
+                        displayHeight = dm.heightPixels,
+                    )
+                    val (snappedX, snappedY) = ControllerPositionPolicy.resolveLayoutXY(
+                        pos = snapped,
+                        viewWidth = root.measuredWidth,
+                        viewHeight = root.measuredHeight,
+                        displayWidth = dm.widthPixels,
+                        displayHeight = dm.heightPixels,
+                    )
                     mOverlayWindowManager.updateViewLayout(root, mControllerLayoutParams.apply {
-                        val displayMetrics = mContext.resources.displayMetrics
-                        x = if(event.rawX > (displayMetrics.widthPixels / 2)) displayMetrics.widthPixels - root.measuredWidth else 0
-                        if (y < 0) {
-                            y = 0
-                        } else {
-                            var height = displayMetrics.heightPixels - root.measuredHeight
-                            if(y > height) {
-                                y = height
-                            }
-                        }
+                        x = snappedX
+                        y = snappedY
                     })
+                    if (isDrag) {
+                        saveControllerPosition(snapped)
+                    }
                     mChangeAlphaCountDownTimer.start()
                 }
             }

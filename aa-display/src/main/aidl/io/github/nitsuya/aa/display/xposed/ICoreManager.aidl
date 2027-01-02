@@ -56,4 +56,8 @@ interface ICoreManager {
     void updatePhoneNavSubDisplay(in byte[] imageBytes, String fitMode);
     void clearPhoneNavSubDisplay();
     void setPhoneImeActive(boolean active, int imeTopPx);
+    void syncLauncherConfig(String launcherPackage, String homePackage);
+    void setShowFloatingController(boolean show);
+    int[] getControllerState();
+    boolean performControllerAction(int action);
 }

@@ -11,6 +11,8 @@ import io.github.nitsuya.aa.display.model.RecentTask
 import io.github.nitsuya.aa.display.ui.aa.AaVirtualDisplayAdapter
 import io.github.nitsuya.aa.display.ui.window.DisplayWindow
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.ControllerPanelState
+import io.github.nitsuya.aa.display.util.ControllerPositionPolicy
 import io.github.nitsuya.aa.display.util.AADisplayLogger
 import io.github.nitsuya.aa.display.util.ProjectionOwner
 import io.github.nitsuya.aa.display.xposed.hook.AndroidHook
@@ -61,6 +63,44 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
             configProvider.reload()
             cachedConfig = null
             return config
+        }
+
+        @Volatile
+        private var syncedLauncherPackageSet: Boolean = false
+        @Volatile
+        private var syncedLauncherPackage: String? = null
+        @Volatile
+        private var syncedHomePackageSet: Boolean = false
+        @Volatile
+        private var syncedHomePackage: String? = null
+
+        fun resolveLauncherPackage(prefs: SharedPreferences? = config): String? {
+            return if (syncedLauncherPackageSet) {
+                syncedLauncherPackage
+            } else {
+                AADisplayConfig.LauncherPackage.get(prefs)
+            }
+        }
+
+        fun resolveHomePackage(prefs: SharedPreferences? = config): String? {
+            return if (syncedHomePackageSet) {
+                syncedHomePackage
+            } else {
+                AADisplayConfig.HomePackage.get(prefs)
+            }
+        }
+
+        @Volatile
+        private var syncedShowFloatingControllerSet: Boolean = false
+        @Volatile
+        private var syncedShowFloatingController: Boolean = true
+
+        fun resolveShowFloatingController(prefs: SharedPreferences? = config): Boolean {
+            return if (syncedShowFloatingControllerSet) {
+                syncedShowFloatingController
+            } else {
+                AADisplayConfig.ShowFloatingController.get(prefs)
+            }
         }
 
         private var mDisplayWindow: DisplayWindow? = null
@@ -585,7 +625,7 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
     override fun startLauncherOnDisplay(displayId: Int) {
         val adapter = adapterForDisplayId(displayId) ?: mAaVirtualDisplayAdapter ?: return
         val latestConfig = reloadConfig()
-        val homePkg = AADisplayConfig.HomePackage.get(latestConfig)?.takeIf { it.isNotBlank() } ?: return
+        val homePkg = resolveHomePackage(latestConfig)?.takeIf { it.isNotBlank() } ?: return
         val searchIds = getDisplayIds()
         runIO {
             adapter.moveOrStartPackage(homePkg, 0, searchIds)
@@ -635,5 +675,40 @@ class CoreManagerService private constructor(): ICoreManager.Stub() {
             return
         }
         window.setPhoneImeActive(active, imeTopPx)
+    }
+
+    override fun syncLauncherConfig(launcherPackage: String?, homePackage: String?) {
+        syncedLauncherPackage = launcherPackage?.trim()?.ifBlank { null }
+        syncedLauncherPackageSet = true
+        syncedHomePackage = homePackage?.trim()?.ifBlank { null }
+        syncedHomePackageSet = true
+        log(TAG, "syncLauncherConfig: launcher=$syncedLauncherPackage home=$syncedHomePackage")
+    }
+
+    override fun setShowFloatingController(show: Boolean) {
+        if (!BridgeService.isAuthorizedCaller()) {
+            log(TAG, "setShowFloatingController($show): rejected unauthorized caller")
+            return
+        }
+        syncedShowFloatingController = show
+        syncedShowFloatingControllerSet = true
+        mDisplayWindow?.setShowFloatingController(show)
+    }
+
+    override fun getControllerState(): IntArray {
+        val window = mDisplayWindow
+        return if (window != null && mAaVirtualDisplayAdapter?.isReady == true) {
+            window.getControllerState()
+        } else {
+            ControllerPositionPolicy.encodeControllerState(ControllerPanelState.INACTIVE)
+        }
+    }
+
+    override fun performControllerAction(action: Int): Boolean {
+        if (!BridgeService.isAuthorizedCaller()) {
+            log(TAG, "performControllerAction($action): rejected unauthorized caller")
+            return false
+        }
+        return mDisplayWindow?.performControllerAction(action) ?: false
     }
 }

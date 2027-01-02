@@ -24,7 +24,8 @@ object CoreManager : ICoreManager, DeathRecipient {
             if (method.name != "updateCarLocation" &&
                 method.name != "clearCarLocation" &&
                 method.name != "updatePhoneNavSubDisplay" &&
-                method.name != "clearPhoneNavSubDisplay"
+                method.name != "clearPhoneNavSubDisplay" &&
+                method.name != "getControllerState"
             ) {
                 if (result == null) Log.i(TAG, "Call service method ${method.name}")
                 else Log.i(TAG, "Call service method ${method.name} with result " + result.toString().take(20))
@@ -213,6 +214,22 @@ object CoreManager : ICoreManager, DeathRecipient {
 
     override fun setPhoneImeActive(active: Boolean, imeTopPx: Int) {
         runCatching { getService()?.setPhoneImeActive(active, imeTopPx) }
+    }
+
+    override fun syncLauncherConfig(launcherPackage: String?, homePackage: String?) {
+        runCatching { getService()?.syncLauncherConfig(launcherPackage, homePackage) }
+    }
+
+    override fun setShowFloatingController(show: Boolean) {
+        runCatching { getService()?.setShowFloatingController(show) }
+    }
+
+    override fun getControllerState(): IntArray {
+        return runCatching { getService()?.controllerState ?: IntArray(0) }.getOrDefault(IntArray(0))
+    }
+
+    override fun performControllerAction(action: Int): Boolean {
+        return runCatching { getService()?.performControllerAction(action) ?: false }.getOrDefault(false)
     }
 
     private fun getService(): ICoreManager? {

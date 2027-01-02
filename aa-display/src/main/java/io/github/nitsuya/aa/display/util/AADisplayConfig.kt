@@ -39,6 +39,7 @@ sealed class AADisplayConfig<T>(val key: String) {
     object ForceRightAngle: BooleanConfig("ForceRightAngle", true)
     object DisplayImePolicy: IntConfig("DisplayImePolicy", 0) //WindowManager.DISPLAY_IME_POLICY_LOCAL:0, WindowManager.DISPLAY_IME_POLICY_FALLBACK_DISPLAY:1
     object PhoneDisplayNightMode: StringConfig("PhoneDisplayNightMode", io.github.nitsuya.aa.display.util.PhoneDisplayNightMode.FOLLOW_PHONE.configValue)
+    object ShowFloatingController: BooleanConfig("ShowFloatingController", true)
     object MediaBarEnabled: BooleanConfig("MediaBarEnabled", false)
     object MediaBarPosition: StringConfig("MediaBarPosition", "bottom")
     object MediaBarRestorePlaybackModes: BooleanConfig("MediaBarRestorePlaybackModes", true)

@@ -204,4 +204,17 @@
     <string name="dialog_phone_nav_mask_bg_need_accessibility_title">Accessibility Service Disabled</string>
     <string name="dialog_phone_nav_mask_bg_need_accessibility_message">To mask the phone sub-display background reliably, enable \"AADisplayPlus\" in Accessibility settings. Open Accessibility settings now?</string>
     <string name="dialog_open_accessibility_settings">Open Settings</string>
+    <string name="pref_show_floating_controller_title">Show Floating Controller on Phone</string>
+    <string name="pref_show_floating_controller_summary">Display the floating quick-control button on the phone screen while connected</string>
+    <string name="main_controller_title">Controller</string>
+    <string name="main_controller_status_disconnected">Disconnected</string>
+    <string name="main_controller_status_connected">Connected</string>
+    <string name="main_controller_status_countdown">Auto exit in %1$ds</string>
+    <string name="main_controller_status_suspend">Suspended (waiting for manual exit)</string>
+    <string name="main_controller_btn_screen_off">Screen Off</string>
+    <string name="main_controller_btn_delay_exit">Auto Exit</string>
+    <string name="main_controller_btn_suspend">Suspend</string>
+    <string name="main_controller_btn_cancel_timer">Cancel</string>
+    <string name="main_controller_btn_exit">Exit</string>
+    <string name="main_controller_btn_mirror">Mirror</string>
 </resources>

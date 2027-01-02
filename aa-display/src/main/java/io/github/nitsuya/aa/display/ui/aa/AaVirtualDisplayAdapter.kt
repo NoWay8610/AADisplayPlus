@@ -25,6 +25,7 @@ import io.github.nitsuya.aa.display.model.RecentTaskInfo
 import io.github.nitsuya.aa.display.service.ShellManagerService
 import io.github.nitsuya.aa.display.util.AADisplayConfig
 import io.github.nitsuya.aa.display.util.BuiltinLauncherPolicy
+import io.github.nitsuya.aa.display.util.ControllerPositionPolicy
 import io.github.nitsuya.aa.display.util.ProjectionCompatibility
 import io.github.nitsuya.aa.display.util.ProjectionLifecycle
 import io.github.nitsuya.aa.display.util.ProjectionInput
@@ -74,11 +75,11 @@ class AaVirtualDisplayAdapter(
     }
 
     /** Default launch package name: the app package to launch when virtual display is created, can be null */
-    private var mLauncherPackage = AADisplayConfig.LauncherPackage.get(CoreManagerService.config)
-    
+    private var mLauncherPackage = CoreManagerService.resolveLauncherPackage(CoreManagerService.config)
+
     /** Home package name: the app package to launch when Home key is pressed */
     private var mHomePackage = BuiltinLauncherPolicy.resolveLaunchableHomePackage(
-        AADisplayConfig.HomePackage.get(CoreManagerService.config),
+        CoreManagerService.resolveHomePackage(CoreManagerService.config),
     )
     
     /** Task ID of the Home package */
@@ -417,12 +418,25 @@ class AaVirtualDisplayAdapter(
         mVirtualDisplay.resize(width, height, densityDpi)
         mDensityDpi = densityDpi
         // Reload configuration
-        mLauncherPackage = AADisplayConfig.LauncherPackage.get(CoreManagerService.config)
+        val previousLauncherPackage = mLauncherPackage
+        val updatedLauncherPackage = CoreManagerService.resolveLauncherPackage(CoreManagerService.config)
+        mLauncherPackage = updatedLauncherPackage
         mHomePackage = BuiltinLauncherPolicy.resolveLaunchableHomePackage(
-            AADisplayConfig.HomePackage.get(CoreManagerService.config),
+            CoreManagerService.resolveHomePackage(CoreManagerService.config),
         )
         policiesConfirmedForDisplayId = Display.INVALID_DISPLAY
         applyDisplayPoliciesWithRetry()
+        if (ControllerPositionPolicy.shouldSwitchLauncherOnReconnect(isSecondary, previousLauncherPackage, updatedLauncherPackage)) {
+            mLauncherPackageTaskId = null
+            log(TAG, "onReconnected: launcherPackage changed ($previousLauncherPackage -> $updatedLauncherPackage), switching")
+            runCatching {
+                if (updatedLauncherPackage != null) {
+                    startDefaultPackage()
+                } else {
+                    startHomeLauncher()
+                }
+            }.onFailure { log(TAG, "reconnected launcher switch unavailable", it) }
+        }
     }
 
     fun onDestroy() {
@@ -441,9 +455,9 @@ class AaVirtualDisplayAdapter(
         if (displayId > Display.DEFAULT_DISPLAY) tryOrNull {
             val latestConfig = CoreManagerService.config ?: config
             val currentHome = BuiltinLauncherPolicy.resolveLaunchableHomePackage(
-                AADisplayConfig.HomePackage.get(latestConfig),
+                CoreManagerService.resolveHomePackage(latestConfig),
             ) ?: mHomePackage
-            val currentLauncher = AADisplayConfig.LauncherPackage.get(latestConfig) ?: mLauncherPackage
+            val currentLauncher = CoreManagerService.resolveLauncherPackage(latestConfig) ?: mLauncherPackage
             Instances.iActivityTaskManager.apply {
                 getAllRootTaskInfosOnDisplay(displayId).forEach { task ->
                     val topPkg = task.topActivity?.packageName

@@ -525,6 +525,13 @@ class AaMainFragment : BaseFragment<FragmentAaMainBinding>(FragmentAaMainBinding
             val initW = resolvedDisplayWidth(baseBinding.tvDisplay.width)
             val initH = resolvedDisplayHeight(baseBinding.tvDisplay.height)
             Log.i(TAG, "onCreateDisplay(init): tvDisplay ${baseBinding.tvDisplay.width}x${baseBinding.tvDisplay.height} -> virtual ${initW}x${initH} dpi=${displayDpi()}")
+            CoreApi.syncLauncherConfig(
+                AADisplayConfig.LauncherPackage.get(config),
+                AADisplayConfig.HomePackage.get(config),
+            )
+            CoreApi.setShowFloatingController(
+                AADisplayConfig.ShowFloatingController.get(config),
+            )
             CoreApi.onCreateDisplay(
                 initW,
                 initH,

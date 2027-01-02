@@ -204,4 +204,17 @@
     <string name="dialog_phone_nav_mask_bg_need_accessibility_title">ユーザー補助サービスが無効です</string>
     <string name="dialog_phone_nav_mask_bg_need_accessibility_message">サブディスプレイの背景黒塗りつぶしを正しく機能させるには、ユーザー補助設定で「AADisplayPlus」を有効にする必要があります。ユーザー補助の設定画面を開きますか？</string>
     <string name="dialog_open_accessibility_settings">設定を開く</string>
+    <string name="pref_show_floating_controller_title">スマホ側コントローラー表示</string>
+    <string name="pref_show_floating_controller_summary">接続中にスマホ画面へフローティングのクイック操作ボタンを表示します</string>
+    <string name="main_controller_title">コントローラー</string>
+    <string name="main_controller_status_disconnected">未接続</string>
+    <string name="main_controller_status_connected">接続中</string>
+    <string name="main_controller_status_countdown">切断待機中（残り %1$d秒）</string>
+    <string name="main_controller_status_suspend">サスペンド中（手動終了待機）</string>
+    <string name="main_controller_btn_screen_off">疑似消灯</string>
+    <string name="main_controller_btn_delay_exit">自動終了</string>
+    <string name="main_controller_btn_suspend">サスペンド</string>
+    <string name="main_controller_btn_cancel_timer">待機解除</string>
+    <string name="main_controller_btn_exit">完全終了</string>
+    <string name="main_controller_btn_mirror">ミラー表示</string>
 </resources>

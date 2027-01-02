@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.util.Log
 import android.view.*
 import android.widget.Toast
@@ -19,7 +21,11 @@ import io.github.nitsuya.aa.display.R
 import io.github.nitsuya.aa.display.databinding.ActivityMainBinding
 import io.github.nitsuya.aa.display.ui.setting.SettingsActivity
 import io.github.nitsuya.aa.display.util.AADisplayConfig
+import io.github.nitsuya.aa.display.util.ControllerPanelState
+import io.github.nitsuya.aa.display.util.ControllerPositionPolicy
 import io.github.nitsuya.template.bases.getAttr
+import io.github.nitsuya.template.bases.runIO
+import io.github.nitsuya.template.bases.runMain
 
 
 class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class.java, Config.NO_BACK, Config.LAYOUT_MATCH_HORI), MenuProvider {
@@ -34,6 +40,13 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
     }
 
     private var initXposed = false
+    private val controllerPollHandler = Handler(Looper.getMainLooper())
+    private val controllerPollRunnable = object : Runnable {
+        override fun run() {
+            refreshControllerState()
+            controllerPollHandler.postDelayed(this, 1_000L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         ActivityMainBinding.inflate(LayoutInflater.from(this))
@@ -46,6 +59,109 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
         rootBinding.rootTb.apply {
             setLogo(R.drawable.ic_toolbar_app_icon)
             titleMarginStart = (10 * resources.displayMetrics.density).toInt()
+        }
+        setupControllerCard()
+    }
+
+    private fun setupControllerCard() {
+        baseBinding.btnCtrlExtinguish.setOnClickListener {
+            dispatchControllerAction(ControllerPositionPolicy.ACTION_EXTINGUISH)
+        }
+        baseBinding.btnCtrlDisconnectType.setOnClickListener {
+            dispatchControllerAction(ControllerPositionPolicy.ACTION_TOGGLE_DISCONNECT_TYPE)
+        }
+        baseBinding.btnCtrlDestroyTime.setOnClickListener {
+            dispatchControllerAction(ControllerPositionPolicy.ACTION_CANCEL_DESTROY_TIMER)
+        }
+        baseBinding.btnCtrlExitDisplay.setOnClickListener {
+            dispatchControllerAction(ControllerPositionPolicy.ACTION_EXIT_DISPLAY)
+        }
+        baseBinding.btnCtrlMirrorDisplay.setOnClickListener {
+            dispatchControllerAction(ControllerPositionPolicy.ACTION_SHOW_MIRROR)
+        }
+        renderControllerState(ControllerPanelState.INACTIVE)
+    }
+
+    private fun dispatchControllerAction(action: Int) {
+        if (!initXposed) return
+        runIO {
+            CoreApi.performControllerAction(action)
+            val state = ControllerPositionPolicy.decodeControllerState(CoreApi.getControllerState())
+            runMain { renderControllerState(state) }
+        }
+    }
+
+    private fun refreshControllerState() {
+        if (!initXposed) {
+            renderControllerState(ControllerPanelState.INACTIVE)
+            return
+        }
+        runIO {
+            val state = ControllerPositionPolicy.decodeControllerState(CoreApi.getControllerState())
+            runMain { renderControllerState(state) }
+        }
+    }
+
+    private fun setButtonEnabledState(view: View, enabled: Boolean) {
+        view.isEnabled = enabled
+        view.alpha = if (enabled) 1f else 0.4f
+    }
+
+    private fun renderControllerState(state: ControllerPanelState) {
+        if (isFinishing || isDestroyed) return
+        baseBinding.apply {
+            if (!initXposed || !state.displayActive) {
+                tvControllerStatus.setText(R.string.main_controller_status_disconnected)
+                btnCtrlExtinguish.visibility = View.VISIBLE
+                btnCtrlDisconnectType.visibility = View.VISIBLE
+                btnCtrlDestroyTime.visibility = View.GONE
+                btnCtrlExitDisplay.visibility = View.GONE
+                btnCtrlMirrorDisplay.visibility = View.VISIBLE
+                ivCtrlDisconnectType.setImageResource(R.drawable.ic_motion_photos_auto_24)
+                tvCtrlDisconnectType.setText(R.string.main_controller_btn_delay_exit)
+                setButtonEnabledState(btnCtrlExtinguish, false)
+                setButtonEnabledState(btnCtrlDisconnectType, false)
+                setButtonEnabledState(btnCtrlMirrorDisplay, false)
+                return
+            }
+
+            btnCtrlExtinguish.visibility = View.VISIBLE
+            setButtonEnabledState(btnCtrlExtinguish, state.screenOffEnabled)
+            btnCtrlMirrorDisplay.visibility = View.VISIBLE
+            setButtonEnabledState(btnCtrlMirrorDisplay, true)
+
+            if (state.connected) {
+                tvControllerStatus.setText(R.string.main_controller_status_connected)
+                btnCtrlDestroyTime.visibility = View.GONE
+                btnCtrlExitDisplay.visibility = View.GONE
+                if (state.delayDestroyEnabled) {
+                    btnCtrlDisconnectType.visibility = View.VISIBLE
+                    setButtonEnabledState(btnCtrlDisconnectType, true)
+                    if (state.disconnectType == ControllerPositionPolicy.DISCONNECT_SUSPEND) {
+                        ivCtrlDisconnectType.setImageResource(R.drawable.ic_motion_photos_pause_24)
+                        tvCtrlDisconnectType.setText(R.string.main_controller_btn_suspend)
+                    } else {
+                        ivCtrlDisconnectType.setImageResource(R.drawable.ic_motion_photos_auto_24)
+                        tvCtrlDisconnectType.setText(R.string.main_controller_btn_delay_exit)
+                    }
+                } else {
+                    btnCtrlDisconnectType.visibility = View.GONE
+                }
+            } else {
+                btnCtrlDisconnectType.visibility = View.GONE
+                if (state.remainingDestroySec >= 0) {
+                    tvControllerStatus.text = getString(R.string.main_controller_status_countdown, state.remainingDestroySec)
+                    btnCtrlDestroyTime.visibility = View.VISIBLE
+                    tvCtrlDestroyTime.text = "${state.remainingDestroySec}s"
+                    setButtonEnabledState(btnCtrlDestroyTime, true)
+                    btnCtrlExitDisplay.visibility = View.GONE
+                } else {
+                    tvControllerStatus.setText(R.string.main_controller_status_suspend)
+                    btnCtrlDestroyTime.visibility = View.GONE
+                    btnCtrlExitDisplay.visibility = View.VISIBLE
+                    setButtonEnabledState(btnCtrlExitDisplay, true)
+                }
+            }
         }
     }
 
@@ -101,6 +217,13 @@ class MainActivity: BaseActivity<ActivityMainBinding>(ActivityMainBinding::class
     override fun onResume() {
         super.onResume()
         refreshSettingsSummary()
+        controllerPollHandler.removeCallbacks(controllerPollRunnable)
+        controllerPollHandler.post(controllerPollRunnable)
+    }
+
+    override fun onPause() {
+        controllerPollHandler.removeCallbacks(controllerPollRunnable)
+        super.onPause()
     }
 
     private fun refreshSettingsSummary() {
