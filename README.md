@@ -17,8 +17,12 @@
 ### 主な機能
 
 - **仮想ディスプレイでのアプリミラーリング**: 通常の Android アプリを Android Auto 画面に投影し、タッチ・キー入力の転送や DPI・解像度の調整に対応します。
+- **疑似画面分割**: メイン画面とサブアプリを左右 2 画面で表示し、配置サイド（左／右）選択、入れ替え（Swap）、状態記憶に対応します。
+- **スマホ側ナビサブディスプレイ**: 案内表示領域をスマホ画面へ独立表示でき、フィットモード切替やユーザー補助を用いた背景黒塗りつぶしに対応します。
+- **疑似画面消灯（ブラックアウト）**: 電源ボタンや自動消灯による疑似消灯（有機 EL 向け黒オーバーレイおよび液晶向け最低輝度制御）に対応し、スマホ側 IME 表示時には自動で一時復帰します。
+- **音声操作**: ハンドルコントローラーの Voice キー長押しや黒画面ダブルタップでの音声入力起動、およびキャンセル操作に対応します。
 - **車載 GPS 上書き**: Android Auto センサーから取得した車載側の GPS・方位・車速を端末へ注入します（車載側が途切れた場合は自動で端末 GPS へフォールバック）。
-- **メディアコントロールバー**: 再生中メディアの通知をもとに、画面端へプレイヤー操作バーを表示します。
+- **メディアコントロールバー**: 再生中メディア通知をもとに、画面端（上／下）へ操作バーを表示でき、再生モードの復元にも対応します。
 - **車載メーター案内中継**: 通知・仮想ディスプレイのユーザー補助ノード・画面内 OCR（`CarNavigationBridge` / `NavVisualScreenAnalyzer`）からナビ案内を解析し、車載メーターへ送信します。アプリ別プロファイル（`nav_profiles.json`）、カスタム 4×4 矢印画像、テキスト JSON による解析結果エクスポート／プロファイルインポートにも対応しています。
 
 ### フォーク元・上流プロジェクト
@@ -71,8 +75,12 @@ An Xposed / LSPosed module that mirrors almost any app onto the Android Auto scr
 ### Features
 
 - **VirtualDisplay App Mirroring**: Projects ordinary Android apps onto the Android Auto screen with touch/key routing and optional DPI / resolution tuning.
+- **Pseudo Split-Screen**: Runs a primary and secondary app side-by-side with configurable pane side (left/right), pane swap, and state persistence.
+- **Phone Navigation Sub-Display**: Displays the guidance panel on the phone screen with selectable fit modes and Accessibility-backed black background masking.
+- **Pseudo Screen-Off (Blackout)**: Supports power-button and auto blackout using an OLED black overlay and LCD minimum backlight control, with automatic temporary resume when the phone-side IME appears.
+- **Voice Control**: Supports launching voice input via steering-wheel Voice key long-press or double-tap on the blackout screen, as well as canceling active voice input.
 - **Car GPS Override**: Injects head-unit GPS, compass bearing, and speed from Android Auto sensors into the device (with automatic phone-GPS fallback when stale).
-- **Media Control Bar**: Optional docked media bar driven by active media notifications.
+- **Media Control Bar**: Optional docked media bar (top/bottom) driven by active media notifications, with playback mode restoration.
 - **Car Instrument Cluster Navigation Relay**: Parses navigation guidance via notifications, VirtualDisplay Accessibility nodes, or on-device OCR (`CarNavigationBridge` / `NavVisualScreenAnalyzer`), with per-app profiles (`nav_profiles.json`), custom 4x4 arrow atlases, and plain-text JSON feedback export/import.
 
 ### Upstream
